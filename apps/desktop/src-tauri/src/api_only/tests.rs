@@ -2395,6 +2395,49 @@ mod pm_cases {
         assert_eq!(f.db.task(task).unwrap().state, TaskState::Completed);
     }
     #[test]
+    fn review_contract_wire_and_safe_diagnostics_reject_without_replay() {
+        struct ReviewApi { inner: FakeApi, mode: &'static str }
+        impl ApiPort for ReviewApi {
+            fn send(&mut self,r:&transport::WireRequest,k:&SecretLease,c:&CancellationToken)->Result<Vec<u8>> {
+                let raw=self.inner.send(r,k,c)?;
+                if self.inner.calls.len()!=2 { return Ok(raw) }
+                let wire:Value=decode(&r.body,131072)?;
+                let input:Value=decode(wire["messages"][1]["content"].as_str().unwrap().as_bytes(),131072)?;
+                let prompt=wire["messages"][0]["content"].as_str().unwrap();
+                for rule in ["All six fields REQUIRED","no extra fields","max 32","max 16","512 UTF-8","256 UTF-8","1024 UTF-8","1 to 3 ASCII digits","blocking:Boolean","never as evidence or a predetermined verdict"] { assert!(prompt.contains(rule),"{rule}"); }
+                assert_eq!(input["output_example"]["base_sha256"],input["base_sha256"]);
+                assert_eq!(input["output_example"]["candidate_sha256"],input["candidate_sha256"]);
+                assert_ne!(input["candidate_sha256"],input["actual_changes"][0]["candidate"]["candidate_sha256"]);
+                let mut response:Value=decode(&raw,131072)?;
+                let mut claim:Value=decode(response["choices"][0]["message"]["content"].as_str().unwrap().as_bytes(),65536)?;
+                match self.mode {
+                    "missing"=>{claim.as_object_mut().unwrap().remove("schema");},
+                    "type"=>claim["unknowns"]=json!(false),
+                    "extra"=>claim["extra"]=json!("SYNTHETIC_PRIVATE_RESPONSE_TEXT"),
+                    "binding"=>claim["candidate_sha256"]=json!("0".repeat(64)),
+                    "verdict"=>claim["verdict"]=json!("APPROVED"),
+                    "issue"=>claim["issues"]=json!([{"id":"bad","severity":"HIGH","blocking":true,"location":"x","summary":"SYNTHETIC_PRIVATE_RESPONSE_TEXT"}]),
+                    _=>{}
+                }
+                response["choices"][0]["message"]["content"]=json!(if self.mode=="json" {"{".into()} else {encode(&claim)?});
+                Ok(encode(&response)?.into_bytes())
+            }
+        }
+        for (mode,code) in [("valid",None),("json",Some("REVIEW_JSON_PARSE")),("missing",Some("REVIEW_FIELDS")),("type",Some("REVIEW_FIELDS")),("extra",Some("REVIEW_FIELDS")),("binding",Some("REVIEW_BINDING")),("verdict",Some("REVIEW_RESULT_RULES")),("issue",Some("REVIEW_RESULT_RULES"))] {
+            let f=Fixture::new();let mut pm_api=PmApi{calls:vec![],mode:""};let s=ready(&f,f.test(),&mut pm_api);let id=s["id"].as_str().unwrap();
+            let mut api=ReviewApi{inner:FakeApi{root:f.root.clone(),..Default::default()},mode};let mut tests=FakeTests{state:"PASS",calls:0};
+            let result=pm::execute(&f.db,&f.vault,id,&mut pm_api,&mut api,&mut tests,&CancellationToken::new());
+            let status=pm::status(&f.db,id).unwrap();
+            if let Some(code)=code {
+                assert_eq!(result.unwrap_err(),"API_PM_EXECUTION_STOPPED");
+                assert_eq!(status["execution"]["summary"]["review_diagnostic"],code);
+                assert_eq!(status["execution"]["summary"]["error_code"],if mode=="binding" {"BINDING_MISMATCH"}else{"SCHEMA_REJECTED"});
+                assert!(!encode(&status["execution"]["summary"]).unwrap().contains("SYNTHETIC_PRIVATE_RESPONSE_TEXT"));
+            } else {assert_eq!(result.unwrap()["phase"],"AWAITING_USER");}
+            assert!(pm::execute(&f.db,&f.vault,id,&mut pm_api,&mut api,&mut tests,&CancellationToken::new()).is_err());assert_eq!(api.inner.calls.len(),2);assert_eq!(tests.calls,1);
+        }
+    }
+    #[test]
     fn pm_missing_decision_schema_stops_before_review_and_never_replays() {
         let f=Fixture::new();
         let mut pm_api=PmApi {calls:vec![],mode:"missing_decision_schema"};

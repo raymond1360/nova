@@ -516,10 +516,12 @@ fn recorded_completion<P: ApiPort>(db: &Database, id: &str, stage: &str, summary
     cancel: &CancellationToken) -> Result<Value> {
     let field = if role == "DEVELOP" { "develop_transport" } else { "review_transport" };
     let mut incomplete = false;
-    let result = transport::completion(api, config, key, role, input, cancel, &mut |facts| {
+    let mut review_diagnostic = None;
+    let result = transport::completion_with_review_diagnostic(api, config, key, role, input, cancel, &mut |facts| {
         summary[field] = json!(facts);
         if cas(db, id, stage, stage, summary).is_err() { incomplete = true; }
-    });
+    }, &mut |code| { review_diagnostic = Some(code); });
+    if let Some(code) = review_diagnostic { summary["review_diagnostic"] = json!(code); }
     if incomplete { summary["transport_recording"] = json!("INCOMPLETE"); }
     result
 }
@@ -692,7 +694,7 @@ fn execute_staged<P: ApiPort, T: TestPort>(db: &Database, id: &str, vault: &dyn 
         cas(db, id, stage, "REVIEW_STARTED", &summary)?;
         stage = "REVIEW_STARTED";
         // Fresh system+user context: no developer assistant messages or tools carried over.
-        let review_input = json!({"task":p.task,"base_files":p.files,"actual_changes":changes,"actual_tests":tests,"base_sha256":base_hash,"candidate_sha256":after_hash});
+        let review_input = json!({"task":p.task,"base_files":p.files,"actual_changes":changes,"actual_tests":tests,"base_sha256":base_hash,"candidate_sha256":after_hash,"output_example":{"schema":"nova.relay.review/1","base_sha256":base_hash,"candidate_sha256":after_hash,"verdict":"BLOCKED","issues":[],"unknowns":["Example only: replace with evidence-based findings, not a fixed verdict"]}});
         if cancel.is_cancelled() || started.elapsed() > Duration::from_secs(240) {
             return Err("API_CANCELLED_UNKNOWN");
         }
@@ -702,8 +704,10 @@ fn execute_staged<P: ApiPort, T: TestPort>(db: &Database, id: &str, vault: &dyn 
         let claim: ReviewClaim = decode(
             &serde_json::to_vec(&raw).map_err(|_| "API_ENCODING")?,
             65536,
-        )?;
-        claim.validate(&base_hash, &after_hash)?;
+        ).map_err(|e| { summary["review_diagnostic"] = json!("REVIEW_FIELDS"); e })?;
+        claim.validate(&base_hash, &after_hash).map_err(|e| {
+            summary["review_diagnostic"] = json!(if e == "BINDING_MISMATCH" { "REVIEW_BINDING" } else { "REVIEW_RESULT_RULES" }); e
+        })?;
         validate_current(db, &p)?;
         verify_files(&p, Some(&changes))?;
         summary["review"] = serde_json::to_value(&claim).map_err(|_| "API_ENCODING")?;

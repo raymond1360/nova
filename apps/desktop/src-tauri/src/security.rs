@@ -155,6 +155,33 @@ fn is_value_terminator(c: char) -> bool {
 /// unicode text and an optional quote around the key/value are handled
 /// correctly, and unrelated text is copied through untouched.
 fn redact_key_value_secrets(input: &str) -> String {
+    redact_key_value_secrets_mode(input, false)
+}
+/// Source admission only. Never used to transform the bytes sent or logged.
+pub(crate) fn source_material_is_safe(input: &str) -> bool {
+    !input.contains('\0') && redact_header_lines(input) == input
+        && redact_prefixed_tokens(input) == input
+        && redact_key_value_secrets_mode(input, true) == input
+}
+fn source_reference(chars: &[char], start: usize, sep: usize) -> bool {
+    let prefix: String = chars[..start].iter().rev().take(16).collect::<Vec<_>>().into_iter().rev().collect();
+    let tail: String = chars[sep+1..].iter().collect();
+    let tail = tail.trim_start();
+    if chars[sep] == '=' && (prefix.ends_with("const ") || prefix.ends_with(',')) {
+        return tail.strip_prefix("ref('')").or_else(||tail.strip_prefix("ref(\"\")"))
+            .is_some_and(|r|r.is_empty() || r.starts_with([',',';','\n','\r']));
+    }
+    let template = chars[sep]=='=' && prefix.ends_with(':');
+    let object = chars[sep]==':' && prefix.ends_with([',','{']);
+    if !template && !object { return false; }
+    let value = if template { match tail.strip_prefix('\"').and_then(|t|t.split_once('\"')) {Some((v,_))=>v,None=>return false} }
+        else {tail.split([',','}',')','\n','\r']).next().unwrap_or("").trim()};
+    let value = value.strip_suffix("||null").unwrap_or(value);
+    let mut parts = value.split('.');
+    let identifier = |p:&str| !p.is_empty() && p.bytes().next().is_some_and(|b|b.is_ascii_alphabetic()||b==b'_') && p.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_');
+    parts.next().is_some_and(identifier) && parts.clone().count()>0 && parts.all(identifier)
+}
+fn redact_key_value_secrets_mode(input: &str, source: bool) -> String {
     let chars: Vec<char> = input.chars().collect();
     let mut result = String::with_capacity(input.len());
     let mut i = 0usize;
@@ -191,6 +218,11 @@ fn redact_key_value_secrets(input: &str) -> String {
             continue;
         }
 
+        if source && source_reference(&chars, key_start, sep_index) {
+            result.extend(chars[key_start..j].iter());
+            i = j;
+            continue;
+        }
         // Emit the key, any quote/whitespace, and the separator unchanged.
         result.extend(chars[key_start..=sep_index].iter());
         let mut value_start = sep_index + 1;

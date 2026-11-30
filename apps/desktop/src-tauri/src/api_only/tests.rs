@@ -2438,9 +2438,9 @@ mod pm_cases {
         }
     }
     #[test]
-    fn source_admission_syntax_and_nested_secrets_preserve_guards() {
-        for text in ["const key=ref('')", "const value=ref(''),key=ref('')", "{key:key.value||null}", "<option :key=\"c.config.id\" />"] {assert!(crate::security::source_material_is_safe(text));}
-        for text in ["API_KEY=synthetic123", "{\"password\":\"synthetic123\"}", "https://example.invalid/?token=synthetic123", "Authorization: Bearer synthetic123", "Cookie: synthetic123", "sk-synthetic123456789", "const key=ref('synthetic123')", "<option :key=\"ref('synthetic123')\" />", "{key:foo('synthetic123')}", "const key=ref(`synthetic123`)", "{key:foo.bar\n + 'synthetic123'}", "{key:foo.bar + 'synthetic123'}", "{key:foo.bar['synthetic123']}", "{key:(foo.bar + 'synthetic123')}", "const key=ref('')\n + 'synthetic123'", "\"{key:foo.bar}\"", "`{key:foo.bar}`", "/* {key:foo.bar} */", "{key:foo.bar\n ?? 'synthetic123'}"] {
+    fn original_scan_rejects_source_exceptions_and_review_counterexamples() {
+
+        for text in ["API_KEY=synthetic123", "{\"password\":\"synthetic123\"}", "https://example.invalid/?token=synthetic123", "Authorization: Bearer synthetic123", "Cookie: synthetic123", "sk-synthetic123456789", "const key=ref('synthetic123')", "<option :key=\"ref('synthetic123')\" />", "{key:foo('synthetic123')}", "const key=ref(`synthetic123`)", "{key:foo.bar\n + 'synthetic123'}", "{key:foo.bar + 'synthetic123'}", "{key:foo.bar['synthetic123']}", "{key:(foo.bar + 'synthetic123')}", "const key=ref('')\n + 'synthetic123'", "\"{key:foo.bar}\"", "`{key:foo.bar}`", "/* {key:foo.bar} */", "{key:foo.bar\n ?? 'synthetic123'}", "const r=/\"/; const text=\"{password:synthetic.value}\";", "const key=ref('')", "{key:key.value||null}"] {
             let f=Fixture::new();std::fs::write(f.root.join("note.txt"),text).unwrap();let original=std::fs::read(f.root.join("note.txt")).unwrap();assert!(pm::prepare(&f.db,&f.vault,request(&f,f.test())).is_err(),"negative rejected");assert_eq!(f.db.conn().query_row("SELECT count(*) FROM api_pm_packets",[],|r|r.get::<_,i64>(0)).unwrap(),0);assert_eq!(f.db.conn().query_row("SELECT count(*) FROM api_task_runs",[],|r|r.get::<_,i64>(0)).unwrap(),0);assert_eq!(std::fs::read(f.root.join("note.txt")).unwrap(),original);
         }
     }

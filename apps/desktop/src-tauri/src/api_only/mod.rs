@@ -30,7 +30,7 @@ fn sql<T>(r: rusqlite::Result<T>) -> Result<T> {
     r.map_err(|_| "API_DATABASE_ERROR")
 }
 fn safe_text(s: &str) -> Result<()> {
-    if !crate::security::source_material_is_safe(s) {
+    if s.contains('\0') || crate::security::redact_sensitive_text(s) != s {
         return Err("API_SENSITIVE_MATERIAL");
     };
     Ok(())

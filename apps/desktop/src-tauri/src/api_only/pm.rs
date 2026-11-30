@@ -88,7 +88,7 @@ pub fn prepare(db: &Database, vault: &dyn CredentialStore, request: Request) -> 
         if !seen.insert(path.to_lowercase()) {
             return Err("API_DUPLICATE_PATH");
         }
-        let (raw, identity) = read_file(&root.path.join(path), 8192)?;
+        let (raw, identity) = read_file(&root.path.join(path), FIRST_FILE_BYTES)?;
         let before = String::from_utf8(raw).map_err(|_| "API_UTF8_REQUIRED")?;
         safe_text(&before)?;
         files.push(FileSnapshot {
@@ -174,7 +174,7 @@ fn current(db: &Database, p: &Packet, original: bool) -> Result<()> {
     }
     if original {
         for f in &p.files {
-            let (b, i) = read_file(&p.root.join(&f.path), 8192)?;
+            let (b, i) = read_file(&p.root.join(&f.path), FIRST_FILE_BYTES)?;
             if i != f.identity || hash(&b) != f.sha256 {
                 return Err("API_FILE_DRIFT");
             }

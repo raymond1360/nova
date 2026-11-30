@@ -2438,6 +2438,29 @@ mod pm_cases {
         }
     }
     #[test]
+    fn first_file_16k_bounds_and_real_target_request_sizes() {
+        for size in [16384,16385] {
+            let f=Fixture::new();std::fs::write(f.root.join("note.txt"),"a".repeat(size)).unwrap();
+            let before:i64=f.db.conn().query_row("SELECT count(*) FROM api_pm_packets",[],|r|r.get(0)).unwrap();
+            let r=pm::prepare(&f.db,&f.vault,request(&f,f.test()));
+            if size==16384 {
+                let s=r.unwrap();let id=s["id"].as_str().unwrap();
+                let mut api=PmApi{calls:vec![],mode:""};
+                let d=pm::plan(&f.db,&f.vault,id,s["digest"].as_str().unwrap(),true,&mut api,&CancellationToken::new()).unwrap();assert_eq!(d["phase"],"DRAFT");
+                let ready=pm::confirm(&f.db,&f.vault,id).unwrap();assert_eq!(ready["phase"],"READY");
+                let mut exec=FakeApi::default();let mut tests=FakeTests{state:"PASS",calls:0};assert!(pm::execute(&f.db,&f.vault,id,&mut api,&mut exec,&mut tests,&CancellationToken::new()).is_err());assert!(exec.calls.is_empty());
+                std::fs::write(f.root.join("note.txt"),"b".repeat(size)).unwrap();assert!(pm::approve(&f.db,id,ready["execution_approval_digest"].as_str().unwrap()).is_err());
+            } else {assert!(r.is_err());assert_eq!(before,f.db.conn().query_row("SELECT count(*) FROM api_pm_packets",[],|r|r.get::<_,i64>(0)).unwrap());assert_eq!(f.db.conn().query_row("SELECT count(*) FROM api_task_runs",[],|r|r.get::<_,i64>(0)).unwrap(),0);assert!(prepare(&f.db,&f.vault,&f.task,&f.config.id,vec!["note.txt".into()],vec![f.test()]).is_err());}
+        }
+        let f=Fixture::new();let mut req=request(&f,f.test());req.paths=vec!["note.txt".into(),"two.txt".into(),"three.txt".into()];
+        for path in &req.paths {std::fs::write(f.root.join(path),"a".repeat(16384)).unwrap();}
+        assert_eq!(pm::prepare(&f.db,&f.vault,req).unwrap_err(),"API_CONTEXT_BOUND");
+        assert_eq!(f.db.conn().query_row("SELECT count(*) FROM api_pm_packets",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        let f=Fixture::new();let path="apps/desktop/src/components/ApiTaskPanel.vue";let target=include_str!("../../../src/components/ApiTaskPanel.vue");assert!(target.len()<=FIRST_FILE_BYTES);std::fs::create_dir_all(f.root.join("apps/desktop/src/components")).unwrap();std::fs::create_dir_all(f.root.join("apps/desktop/node_modules/vitest")).unwrap();std::fs::write(f.root.join(path),target).unwrap();std::fs::write(f.root.join("apps/desktop/node_modules/vitest/vitest.mjs"),"// synthetic identity only").unwrap();
+        let node=std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|p|p.join("node.exe")).find(|p|p.is_file()).unwrap();let mut spec=f.test();spec.file=path.into();spec.program=node;spec.recipe="nova_vitest_api2".into();let mut req=request(&f,spec);req.paths=vec![path.into()];req.goal="Fix legacy empty recipe risk label only".into();assert_eq!(pm::prepare(&f.db,&f.vault,req).unwrap_err(),"API_SENSITIVE_MATERIAL");assert_eq!(f.db.conn().query_row("SELECT count(*) FROM api_pm_packets",[],|r|r.get::<_,i64>(0)).unwrap(),0);println!("TARGET_BLOCKED API_SENSITIVE_MATERIAL raw_bytes={}",target.len());
+        let key=config::acquire(&config::load_config(&f.db,&f.config.id).unwrap(),&f.vault).unwrap();for input in [json!({"data":"x".repeat(131073)}),json!({"data":"\\".repeat(40000)})] {let mut w=FakeApi::default();assert_eq!(transport::completion(&mut w,&f.config,&key,"DEVELOP",&input,&CancellationToken::new(),&mut |_|{}).unwrap_err(),"API_CONTEXT_BOUND");assert!(w.calls.is_empty());}
+    }
+    #[test]
     fn pm_missing_decision_schema_stops_before_review_and_never_replays() {
         let f=Fixture::new();
         let mut pm_api=PmApi {calls:vec![],mode:"missing_decision_schema"};

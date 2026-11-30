@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 pub use transport::{ApiPort, DeepSeekHttp};
 pub type Result<T> = std::result::Result<T, &'static str>;
 pub const API_ONLY: bool = true;
+const FIRST_FILE_BYTES: usize = 16384;
 fn encode<T: Serialize>(v: &T) -> Result<String> {
     serde_json::to_string(v).map_err(|_| "API_ENCODING")
 }
@@ -277,7 +278,7 @@ fn prepare_deadline(
         }
         let (raw, identity) = read_file(
             &root.path.join(&path),
-            if parent.is_some() { 32768 } else { 8192 },
+            if parent.is_some() { 32768 } else { FIRST_FILE_BYTES },
         )?;
         let before = String::from_utf8(raw).map_err(|_| "API_UTF8_REQUIRED")?;
         safe_text(&before)?;

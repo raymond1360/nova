@@ -523,3 +523,51 @@ describe('RAV01 document regeneration entry', () => {
   })
 
 })
+
+
+describe('API receipt and historical display integration',()=>{
+ async function acceptedFixture(coordinated:boolean){
+  let accepted=false
+  const current=()=>task({state:accepted?'completed':'awaiting_user_acceptance'})
+  const summary={tests:[{status:'PASS',counts:{discovered:5,executed:5,skipped:0},exit_code:0}],review:{verdict:'PASS'},changes:[]}
+  const plan={id:'run',task_id:'task',project_id:'project',root:'C:/synthetic',config:{config:{id:'config',provider:'deepseek',model:'fake'}},files:[],tests:[],allow_repair:false}
+  const receipt=()=>({run_id:'run',task_id:'task',phase:accepted?'ACCEPTED':'AWAITING_USER',summary})
+  const report=()=>({pm_packet_id:coordinated?'packet':null,task:current(),plans:[plan],runs:[receipt()],repair_count:0})
+  route({list_tasks_for_project:()=>[current()],api_only_task_report:report,
+   api_pm_status:()=>coordinated?{id:'packet',task_id:'task',run_id:'run',phase:'AWAITING_USER',packet:{request:{project_id:'project'}},plan,report:report(),execution:receipt(),decisions:[]}:null,
+   api_only_user_decision:args=>{expect(args.id).toBe('run');expect(args.accepted).toBe(true);accepted=true;return receipt()},
+   list_task_documents:()=>[{document_type:'report',display_name:'历史报告',exists:true,is_optional_diagnostic:false},{document_type:'test',display_name:'测试文档',exists:false,is_optional_diagnostic:false}],
+  })
+  const {root,store}=await core();store.currentTask=current();store.evidenceOverview=overview();await store.loadTaskDocuments();await settle()
+  return {root,store}
+ }
+ it.each([true,false])('synchronizes actual user acceptance, task tag and read-only refresh (PM=%s)',async coordinated=>{
+  const {root,store}=await acceptedFixture(coordinated)
+  expect(root.textContent).toContain('通用历史证据（不代表本次API测试状态）')
+  expect(root.textContent).toContain('无通用测试记录（不代表本次API未运行）')
+  expect(root.textContent).toContain('未记录通用构建结果')
+  expect(root.textContent).toContain('独立文档记录：未证明与本次API执行同步')
+  expect(root.textContent).not.toContain('尚不满足验收条件')
+  expect(root.textContent).toContain('测试文档（尚未生成）')
+  await click(button(root,coordinated?'用户验收通过':'验收通过并完成任务'));await settle()
+  expect(store.currentTask?.state).toBe('completed')
+  expect(root.textContent).toContain('您已验收，任务已完成')
+  expect(all(root,n=>n.kind==='button'&&/^(用户验收通过|验收通过并完成任务)$/.test(n.textContent))).toHaveLength(0)
+  if(coordinated){expect(root.textContent).toContain('原始协调阶段：AWAITING_USER');expect(root.textContent).toContain('本任务由上方产品经理协调区处理')}
+  const readsBefore=mockedInvoke.mock.calls.length
+  await click(button(root,coordinated?'刷新协调记录（只读）':'刷新记录（只读）'));await settle()
+  expect(mockedInvoke.mock.calls.slice(readsBefore).every(c=>[...apiReads,...legacyReads].includes(c[0]))).toBe(true)
+  // Bounded read propagation: no recurring refresh event loop.
+  const count=mockedInvoke.mock.calls.length;await settle();expect(mockedInvoke.mock.calls).toHaveLength(count)
+  expect(mockedInvoke.mock.calls.filter(c=>c[0]==='api_only_user_decision')).toHaveLength(1)
+  expectNoExecution()
+ })
+ it('clears API source attribution when switching to a task without API receipts',async()=>{
+  const {root,store}=await acceptedFixture(true)
+  route();store.currentTask=task({id:'different',state:'confirmed'});await settle()
+  expect(root.textContent).not.toContain('通用历史证据（不代表本次API测试状态）')
+  expect(root.textContent).toContain('Nova 验证摘要')
+  expect(root.textContent).not.toContain('原始协调阶段：AWAITING_USER')
+  expectNoWrites()
+ })
+})

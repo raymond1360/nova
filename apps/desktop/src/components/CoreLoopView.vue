@@ -55,6 +55,11 @@ async function openBoundTask(binding: Binding) {
 
 watch(() => [store.currentProject?.id, store.currentTask?.id, store.currentTask?.state,
   store.currentTask?.result_generation], () => { void store.loadVerifyOnlyEligibility() }, { immediate: true })
+const pmRefreshToken=ref(0),taskRefreshToken=ref(0)
+const apiEvidence=ref<{projectId:string;taskId:string;runId:string}|null>(null)
+const hasApiEvidence=computed(()=>!!apiEvidence.value&&apiEvidence.value.projectId===store.currentProject?.id&&apiEvidence.value.taskId===store.currentTask?.id)
+watch(()=>`${store.currentProject?.id}/${store.currentTask?.id}`,()=>{apiEvidence.value=null})
+async function syncApiPanels(source:'pm'|'task',taskId:string){const project=store.currentProject?.id,selected=store.currentTask?.id;await store.refreshCurrentTask();if(project!==store.currentProject?.id||selected!==store.currentTask?.id||taskId!==store.currentTask?.id)return;if(source==='pm')taskRefreshToken.value++;else pmRefreshToken.value++}
 async function refreshPmTask(taskId: string) {
   const projectId = store.currentProject?.id
   if (!projectId) return
@@ -70,7 +75,10 @@ const refreshMessage = ref('')
 async function handleRefreshTask() {
   refreshMessage.value = ''
   try {
+    const project=store.currentProject?.id,taskId=store.currentTask?.id
     await store.refreshCurrentTask()
+    if(project!==store.currentProject?.id||taskId!==store.currentTask?.id)return
+    pmRefreshToken.value++;taskRefreshToken.value++
     refreshMessage.value = '已刷新任务状态、时间线与证据'
   } catch {
     // Store displays a scoped, visible error; never leave an unhandled click.
@@ -339,8 +347,8 @@ async function handleViewDocument(documentType: string) {
 <template>
   <div class="core-loop-view">
     <h2>项目与任务 · API开发</h2>
-    <ApiPmPanel v-if="store.currentProject" :key="store.currentProject.id" :project-id="store.currentProject.id" @task-created="refreshPmTask" @refresh="refreshPmTask" />
-    <ApiTaskPanel v-if="store.currentTask" :key="store.currentTask.id" :task="store.currentTask" @refresh="store.refreshCurrentTask()" />
+    <ApiPmPanel v-if="store.currentProject" :key="store.currentProject.id" :project-id="store.currentProject.id" :task="store.currentTask" :refresh-token="pmRefreshToken" @task-created="refreshPmTask" @refresh="syncApiPanels('pm',$event)" />
+    <ApiTaskPanel v-if="store.currentTask" :key="store.currentTask.id" :task="store.currentTask" :refresh-token="taskRefreshToken" @evidence="apiEvidence=$event" @refresh="syncApiPanels('task',$event)" />
     <p v-if="store.restoring" class="hint">正在恢复上次会话…</p>
     <p v-if="store.lastError" class="error-banner" role="alert">{{ store.lastError }}</p>
     <p v-if="refreshMessage" role="status">{{ refreshMessage }}</p>
@@ -675,7 +683,7 @@ async function handleViewDocument(documentType: string) {
       <h3>7. 时间线与 Nova 验证</h3>
       <div v-if="store.evidenceOverview">
         <p>
-          <strong>当前阶段：</strong>{{ stateLabels[store.evidenceOverview.task_state] ?? store.evidenceOverview.task_state }}
+          <strong>{{hasApiEvidence?'通用记录阶段：':'当前阶段：'}}</strong>{{ stateLabels[store.evidenceOverview.task_state] ?? store.evidenceOverview.task_state }}
           <span v-if="store.isRunning" class="hint"> · 运行中</span>
         </p>
         <p v-if="latestTimelineEntry" class="hint">
@@ -693,17 +701,18 @@ async function handleViewDocument(documentType: string) {
           </ul>
         </details>
 
-        <h4>Nova 验证摘要</h4>
+        <h4>{{hasApiEvidence?'通用历史证据（不代表本次API测试状态）':'Nova 验证摘要'}}</h4>
+        <p v-if="hasApiEvidence">本次API测试、独立审核和验收结果请查看上方API交付收据；以下通用记录不覆盖该结果。未记录的构建不代表构建通过。</p>
         <p>改动文件：{{ store.evidenceOverview.file_snapshot_available ? `${store.evidenceOverview.current_file_changes?.length ?? 0} 个` : '（当前快照未知）' }}</p>
         <p v-if="latestGitEvent">
           Git：{{ latestGitEvent.branch ?? '（未知分支）' }} · {{ latestGitEvent.commit_sha ?? '（无提交）' }}
           <span v-if="latestGitEvent.diff_stat"> · {{ latestGitEvent.diff_stat }}</span>
         </p>
-        <p>测试：<span :class="currentTestStatus.tone">{{ currentTestStatus.label }}</span></p>
-        <p>构建：<span :class="currentBuildStatus.tone">{{ currentBuildStatus.label }}</span></p>
+        <p>{{hasApiEvidence?'通用测试记录：':'测试：'}}<span :class="currentTestStatus.tone">{{ hasApiEvidence&&!currentTests.length?'无通用测试记录（不代表本次API未运行）':currentTestStatus.label }}</span></p>
+        <p>{{hasApiEvidence?'通用构建记录：':'构建：'}}<span :class="currentBuildStatus.tone">{{ hasApiEvidence&&!currentBuilds.length?'未记录通用构建结果':currentBuildStatus.label }}</span></p>
         <p>
-          是否满足提交用户验收条件：
-          <span :class="store.evidenceOverview.acceptance_ready ? 'ok' : 'hint'">{{ store.evidenceOverview.acceptance_ready ? '可以提交验收' : '尚不满足验收条件' }}</span>
+          {{hasApiEvidence?'通用记录的历史验收检查（不代表API验收状态）：':'是否满足提交用户验收条件：'}}
+          <span :class="store.evidenceOverview.acceptance_ready ? 'ok' : 'hint'">{{ hasApiEvidence?'仅供历史参考，请以上方API收据为准':store.evidenceOverview.acceptance_ready ? '可以提交验收' : '尚不满足验收条件' }}</span>
         </p>
         <details class="evidence-detail">
           <summary>技术详情（Nova 执行过的命令，已脱敏）</summary>
@@ -737,6 +746,7 @@ async function handleViewDocument(documentType: string) {
          — no arbitrary file path is ever accepted from the UI. -->
     <section v-if="store.currentTask" class="block">
       <h3>8. 任务文档</h3>
+      <p>独立文档记录：未证明与本次API执行同步；本次API结果以交付收据为准。文档未生成或旧正文不代表测试未执行。</p>
       <button :disabled="store.syncingDocuments || !!store.documentSyncDisabledReason" @click="store.resyncDocuments">{{ store.syncingDocuments ? '正在更新…' : '重新生成任务文档' }}</button>
       <p class="hint">根据已有执行证据更新报告，不会重新开发、运行测试或构建。</p>
       <p v-if="store.documentSyncDisabledReason" class="hint">{{ store.documentSyncDisabledReason }}</p>

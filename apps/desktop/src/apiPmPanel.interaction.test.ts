@@ -1,5 +1,5 @@
 import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest'
-import {defineComponent,h} from 'vue'
+import {defineComponent,h,ref} from 'vue'
 import {createPinia} from 'pinia'
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn()}))
 vi.mock('@tauri-apps/plugin-dialog',()=>({open:vi.fn()}))
@@ -10,8 +10,8 @@ const ipc=vi.mocked(invoke)
 let mounted:ReturnType<typeof renderComponent>|undefined
 let phase='PREPARED',accepted=false
 const config={id:'pm-config',provider:'deepseek',base_url:'https://api.deepseek.com/v1',model:'fake-pm'}
-const packet={request:{allow_repair:true},pm:{config},execution:{config:{...config,id:'exec-config',model:'fake-developer'}},expires_utc:2000000000}
-function record(){return {id:'packet',digest:'digest',phase,packet,execution_approval_digest:'bound-user-digest',pm_requests_reserved:phase==='PREPARED'?0:3,decisions:[],draft:phase==='PREPARED'?null:{goal:'goal',requirements:'requirements',acceptance:'actual tests pass',reason:'bounded'},plan:{files:[{path:'note.txt'}],tests:[]},run_id:'run',execution:['AWAITING_USER','ACCEPTED'].includes(phase)?{phase,summary:{tests:[{status:'PASS',counts:{executed:1}}],review:{verdict:'PASS'}}}:null,report:{repair_count:0}}}
+const packet={request:{project_id:'project',allow_repair:true},pm:{config},execution:{config:{...config,id:'exec-config',model:'fake-developer'}},expires_utc:2000000000}
+function record(){return {id:'packet',digest:'digest',phase:accepted?'AWAITING_USER':phase,packet,task_id:'task',execution_approval_digest:'bound-user-digest',pm_requests_reserved:phase==='PREPARED'?0:3,decisions:[],draft:phase==='PREPARED'?null:{goal:'goal',requirements:'requirements',acceptance:'actual tests pass',reason:'bounded'},plan:{id:'run',project_id:'project',task_id:'task',files:[{path:'note.txt'}],tests:[]},run_id:'run',execution:['AWAITING_USER','ACCEPTED'].includes(phase)?{run_id:'run',task_id:'task',phase,summary:{tests:[{status:'PASS',counts:{executed:1}}],review:{verdict:'PASS'}}}:null,report:{task:{id:'task',project_id:'project',state:accepted?'completed':'awaiting_user_acceptance'},repair_count:0}}}
 function route(){ipc.mockImplementation(async(command,args:any)=>{switch(command){case 'api_only_configs':return [{config,adapter_ready:true},{config:{...config,id:'exec-config'},adapter_ready:true}] as any;case 'api_only_catalog':return [{provider:'deepseek',adapter_ready:true,base_url:config.base_url}] as any;case 'api_pm_status':return record() as any;case 'api_pm_run':expect(args.planningDigest===null||args.explicitNetwork===true).toBe(true);phase=args.planningDigest?'DRAFT':'AWAITING_USER';return record() as any;case 'api_pm_confirm':phase='READY';return record() as any;case 'api_pm_approve':phase='APPROVED';return record() as any;case 'api_pm_cancel':phase='CANCELLED';return undefined as any;case 'api_only_user_decision':accepted=args.accepted;phase=accepted?'ACCEPTED':'USER_REJECTED';return {} as any;default:throw Error('Unexpected '+command)}})}
 async function mount(){mounted=renderComponent(defineComponent({setup:()=>()=>h(Panel,{projectId:'project'})}),createPinia());await settle();return mounted.root}
 async function check(root:TestNode,last=false){const list=all(root,n=>n.kind==='input'&&n.props.type==='checkbox');const c=last?list.at(-1)!:list.at(-1)!;c.checked=true;c.dispatchEvent(new Event('change'));await settle()}
@@ -67,3 +67,41 @@ describe('draft recipe rejection explanation',()=>{
   expect(ipc.mock.calls.every(c=>['api_only_configs','api_only_catalog','api_pm_status'].includes(c[0]))).toBe(true)
  })
 })
+
+// Keep packet AWAITING_USER: user acceptance changes the run and Task, not packet phase.
+describe('accepted receipt presentation',()=>{
+ it('uses the bound receipt and completed Task after acceptance, refresh and reopen',async()=>{
+  phase='AWAITING_USER';let root=await mount();await click(button(root,'用户验收通过'))
+  expect(root.textContent).toContain('您已验收，任务已完成')
+  expect(record().phase).toBe('AWAITING_USER')
+  for(let n=0;n<2;n++){
+   expect(all(root,node=>node.kind==='h4')[0].textContent).toBe('您已验收，任务已完成')
+   expect(all(root,node=>node.kind==='button'&&node.textContent==='用户验收通过')).toHaveLength(0)
+   expect(root.textContent).toContain('原始协调阶段：AWAITING_USER')
+   await click(button(root,'刷新协调记录（只读）'));mounted?.unmount();root=await mount()
+  }
+  expect(ipc.mock.calls.filter(c=>c[0]==='api_only_user_decision')).toHaveLength(1)
+  expect(ipc.mock.calls.every(c=>['api_only_configs','api_only_catalog','api_pm_status','api_only_user_decision'].includes(c[0]))).toBe(true)
+ })
+ it('never infers user acceptance from PASS, completed Task alone, missing or mismatched receipt',async()=>{
+  phase='AWAITING_USER';const pending=record();accepted=true;phase='ACCEPTED';const completed=record()
+  const cases=[pending,{...completed,report:{repair_count:0}},{...completed,execution:{...completed.execution,run_id:undefined},run_id:undefined,plan:{...completed.plan,id:undefined}},{...completed,execution:null},{...completed,execution:{...completed.execution,run_id:'other'}},{...completed,plan:{...completed.plan,project_id:'foreign'}},{...completed,report:{...completed.report,task:{...completed.report.task,state:'confirmed'}}},{...completed,phase:'STOPPED'},{...completed,phase:'UNKNOWN'},{...completed,execution:{...completed.execution,phase:'USER_REJECTED'}}]
+  for(const stored of cases){readonlyFailureRoute(stored);const root=await mount();expect(all(root,n=>n.kind==='h4')[0].textContent).not.toBe('您已验收，任务已完成');expect(all(root,n=>n.kind==='p'&&n.textContent==='用户已验收，任务完成。')).toHaveLength(0);if(stored!==pending)expect(all(root,n=>n.kind==='button'&&n.textContent==='用户验收通过')).toHaveLength(0);mounted?.unmount()}
+  expect(ipc.mock.calls.every(c=>['api_only_configs','api_only_catalog','api_pm_status'].includes(c[0]))).toBe(true)
+ })
+ it('clears a previous Task and rejects a late project response without sending',async()=>{
+  phase='ACCEPTED';accepted=true;const old=record();let release!:(v:any)=>void;const delayed=new Promise<any>(resolve=>release=resolve)
+  readonlyFailureRoute(old);const original=ipc.getMockImplementation()!;let reads=0
+  ipc.mockImplementation(async(command,args:any)=>{if(command==='api_pm_status'){reads++;return reads===1?old:reads===2?delayed:null}return original(command,args)})
+  const selected=ref<any>({id:'task',project_id:'project',state:'completed'});const project=ref('project')
+  mounted=renderComponent(defineComponent({setup:()=>()=>h(Panel,{projectId:project.value,task:selected.value})}),createPinia());await settle()
+  expect(rootHeadings(mounted.root)).toContain('您已验收，任务已完成')
+  const pending=click(button(mounted.root,'刷新协调记录（只读）'));await settle()
+  project.value='other-project';selected.value={id:'other-task',project_id:'other-project',state:'confirmed'};await settle();expect(rootHeadings(mounted.root)).not.toContain('您已验收，任务已完成');release(old);await pending;await settle()
+  expect(rootHeadings(mounted.root)).not.toContain('您已验收，任务已完成')
+  expect(mounted.root.textContent).not.toContain('原始协调阶段：AWAITING_USER')
+  expect(ipc.mock.calls.filter(c=>c[0]==='api_pm_status')).toHaveLength(3)
+  expect(ipc.mock.calls.every(c=>['api_only_configs','api_only_catalog','api_pm_status'].includes(c[0]))).toBe(true)
+ })
+})
+function rootHeadings(root:TestNode){return all(root,n=>n.kind==='h4').map(n=>n.textContent)}

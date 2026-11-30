@@ -2440,7 +2440,7 @@ mod pm_cases {
     #[test]
     fn source_admission_syntax_and_nested_secrets_preserve_guards() {
         for text in ["const key=ref('')", "const value=ref(''),key=ref('')", "{key:key.value||null}", "<option :key=\"c.config.id\" />"] {assert!(crate::security::source_material_is_safe(text));}
-        for text in ["API_KEY=synthetic123", "{\"password\":\"synthetic123\"}", "https://example.invalid/?token=synthetic123", "Authorization: Bearer synthetic123", "Cookie: synthetic123", "sk-synthetic123456789", "const key=ref('synthetic123')", "<option :key=\"ref('synthetic123')\" />", "{key:foo('synthetic123')}", "const key=ref(`synthetic123`)"] {
+        for text in ["API_KEY=synthetic123", "{\"password\":\"synthetic123\"}", "https://example.invalid/?token=synthetic123", "Authorization: Bearer synthetic123", "Cookie: synthetic123", "sk-synthetic123456789", "const key=ref('synthetic123')", "<option :key=\"ref('synthetic123')\" />", "{key:foo('synthetic123')}", "const key=ref(`synthetic123`)", "{key:foo.bar\n + 'synthetic123'}", "{key:foo.bar + 'synthetic123'}", "{key:foo.bar['synthetic123']}", "{key:(foo.bar + 'synthetic123')}", "const key=ref('')\n + 'synthetic123'", "\"{key:foo.bar}\"", "`{key:foo.bar}`", "/* {key:foo.bar} */", "{key:foo.bar\n ?? 'synthetic123'}"] {
             let f=Fixture::new();std::fs::write(f.root.join("note.txt"),text).unwrap();let original=std::fs::read(f.root.join("note.txt")).unwrap();assert!(pm::prepare(&f.db,&f.vault,request(&f,f.test())).is_err(),"negative rejected");assert_eq!(f.db.conn().query_row("SELECT count(*) FROM api_pm_packets",[],|r|r.get::<_,i64>(0)).unwrap(),0);assert_eq!(f.db.conn().query_row("SELECT count(*) FROM api_task_runs",[],|r|r.get::<_,i64>(0)).unwrap(),0);assert_eq!(std::fs::read(f.root.join("note.txt")).unwrap(),original);
         }
     }
@@ -2465,16 +2465,9 @@ mod pm_cases {
         assert_eq!(f.db.conn().query_row("SELECT count(*) FROM api_pm_packets",[],|r|r.get::<_,i64>(0)).unwrap(),0);
         let f=Fixture::new();let path="apps/desktop/src/components/ApiTaskPanel.vue";let target=include_str!("../../../src/components/ApiTaskPanel.vue");assert!(target.len()<=FIRST_FILE_BYTES);std::fs::create_dir_all(f.root.join("apps/desktop/src/components")).unwrap();std::fs::create_dir_all(f.root.join("apps/desktop/node_modules/vitest")).unwrap();std::fs::write(f.root.join(path),target).unwrap();std::fs::write(f.root.join("apps/desktop/node_modules/vitest/vitest.mjs"),"// synthetic identity only").unwrap();
         let node=std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|p|p.join("node.exe")).find(|p|p.is_file()).unwrap();let mut spec=f.test();spec.file=path.into();spec.program=node;spec.recipe="nova_vitest_api2".into();let mut req=request(&f,spec);req.paths=vec![path.into()];req.goal="Fix legacy empty recipe risk label only".into();
-        struct Wire { sizes:Vec<(String,usize)> }
-        impl ApiPort for Wire {fn send(&mut self,r:&transport::WireRequest,_:&SecretLease,_:&CancellationToken)->Result<Vec<u8>> {
-            let b:Value=decode(&r.body,131072)?;let i:Value=decode(b["messages"][1]["content"].as_str().unwrap().as_bytes(),131072)?;
-            let(stage,out)=if i.get("goal").is_some(){("PLAN",json!({"schema":"nova.api.pm.draft/1","action":"ARRANGE_DEVELOP","goal":"Fix risk label","requirements":"Only fix legacy recipe classification","acceptance":"Fixed suite and independent review pass","files":i["selected_paths"],"test_recipes":i["allowed_test_recipe_ids"],"reason":"Bounded change"}))}
-            else if i.get("allowed_actions").is_some(){(i["stage"].as_str().unwrap(),json!({"schema":"nova.api.pm.decision/1","action":i["allowed_actions"][0],"reason":"Based on tool evidence"}))}
-            else if i.get("files").is_some(){("DEVELOP",json!({"schema":"nova.api.edits/1","edits":[{"schema":"nova.relay.proposal/1","target_path":"apps/desktop/src/components/ApiTaskPanel.vue","old_text":"t.specification.recipe!=='content'","new_text":"!['', 'content'].includes(t.specification.recipe)","rationale":"Correct content label"}]}))}
-            else{("REVIEW",json!({"schema":"nova.relay.review/1","base_sha256":i["base_sha256"],"candidate_sha256":i["candidate_sha256"],"verdict":"PASS","issues":[],"unknowns":[]}))};
-            self.sizes.push((stage.into(),r.body.len()));Ok(encode(&json!({"model":b["model"],"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":encode(&out)?}}]}))?.into_bytes())
-        }}
-        let s=pm::prepare(&f.db,&f.vault,req).unwrap();let id=s["id"].as_str().unwrap();let mut pw=Wire{sizes:vec![]};let mut ew=Wire{sizes:vec![]};pm::plan(&f.db,&f.vault,id,s["digest"].as_str().unwrap(),true,&mut pw,&CancellationToken::new()).unwrap();let ready=pm::confirm(&f.db,&f.vault,id).unwrap();pm::approve(&f.db,id,ready["execution_approval_digest"].as_str().unwrap()).unwrap();let result=pm::execute(&f.db,&f.vault,id,&mut pw,&mut ew,&mut FakeTests{state:"PASS",calls:0},&CancellationToken::new()).unwrap();assert_eq!(result["phase"],"AWAITING_USER");for(stage,size)in pw.sizes.iter().chain(&ew.sizes){println!("WIRE_BYTES {stage} {size}");assert!(*size<=131072);}
+        let target_result=pm::prepare(&f.db,&f.vault,req);
+        assert_eq!(target_result.unwrap_err(),"API_SENSITIVE_MATERIAL");
+        println!("TARGET_REJECTED_CONSERVATIVE_CONTEXT raw_bytes={}",target.len());
 
         let key=config::acquire(&config::load_config(&f.db,&f.config.id).unwrap(),&f.vault).unwrap();for input in [json!({"data":"x".repeat(131073)}),json!({"data":"\\".repeat(40000)})] {let mut w=FakeApi::default();assert_eq!(transport::completion(&mut w,&f.config,&key,"DEVELOP",&input,&CancellationToken::new(),&mut |_|{}).unwrap_err(),"API_CONTEXT_BOUND");assert!(w.calls.is_empty());}
     }

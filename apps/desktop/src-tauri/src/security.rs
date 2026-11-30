@@ -163,19 +163,38 @@ pub(crate) fn source_material_is_safe(input: &str) -> bool {
         && redact_prefixed_tokens(input) == input
         && redact_key_value_secrets_mode(input, true) == input
 }
+// Refuse reference-looking text inside strings/templates/comments. This is a
+// conservative context check, not a JS parser (template interpolation is unsupported).
+fn source_context_clear(chars: &[char], end: usize) -> bool {
+    let mut quote = None; let mut escaped = false; let mut line = false; let mut block = false;
+    let mut i=0;
+    while i<end {
+        let c=chars[i]; let next=chars.get(i+1).copied();
+        if line { if c=='\n' {line=false;} i+=1;continue; }
+        if block {if c=='*' && next==Some('/') {block=false;i+=2;}else{i+=1;}continue;}
+        if let Some(q)=quote {if escaped {escaped=false;}else if c=='\\' {escaped=true;}else if c==q {quote=None;} i+=1;continue;}
+        if c=='/' && next==Some('/') {line=true;i+=2;continue;}
+        if c=='/' && next==Some('*') {block=true;i+=2;continue;}
+        if matches!(c,'\''|'"'|'`') {quote=Some(c);}
+        i+=1;
+    }
+    quote.is_none() && !line && !block
+}
 fn source_reference(chars: &[char], start: usize, sep: usize) -> bool {
+    if !source_context_clear(chars,start) {return false;}
+
     let prefix: String = chars[..start].iter().rev().take(16).collect::<Vec<_>>().into_iter().rev().collect();
     let tail: String = chars[sep+1..].iter().collect();
     let tail = tail.trim_start();
     if chars[sep] == '=' && (prefix.ends_with("const ") || prefix.ends_with(',')) {
         return tail.strip_prefix("ref('')").or_else(||tail.strip_prefix("ref(\"\")"))
-            .is_some_and(|r|r.is_empty() || r.starts_with([',',';','\n','\r']));
+            .is_some_and(|r|r.trim_start().is_empty() || r.trim_start().starts_with([',',';']));
     }
     let template = chars[sep]=='=' && prefix.ends_with(':');
     let object = chars[sep]==':' && prefix.ends_with([',','{']);
     if !template && !object { return false; }
     let value = if template { match tail.strip_prefix('\"').and_then(|t|t.split_once('\"')) {Some((v,_))=>v,None=>return false} }
-        else {tail.split([',','}',')','\n','\r']).next().unwrap_or("").trim()};
+        else {match tail.split_once([',','}']) {Some((v,_))=>v.trim(),None=>return false}};
     let value = value.strip_suffix("||null").unwrap_or(value);
     let mut parts = value.split('.');
     let identifier = |p:&str| !p.is_empty() && p.bytes().next().is_some_and(|b|b.is_ascii_alphabetic()||b==b'_') && p.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_');

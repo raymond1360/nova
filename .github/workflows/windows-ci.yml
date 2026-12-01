@@ -1021,8 +1021,8 @@ jobs:
           $PSNativeCommandUseErrorActionPreference=$true
           if($PSVersionTable.PSVersion.Major -ne 7){throw 'API_PWSH'}
           if((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'API_SHA'}
-          git merge-base --is-ancestor a0a5d02543895286c590b79438517862256bd0b5 HEAD
-          git diff --exit-code a0a5d02543895286c590b79438517862256bd0b5 HEAD -- apps/desktop/src-tauri
+          git merge-base --is-ancestor 6b6bd8a1477dc73559c5f185c5cbd8d3ea26e6f0 HEAD
+          git diff --exit-code 6b6bd8a1477dc73559c5f185c5cbd8d3ea26e6f0 HEAD -- apps/desktop/src-tauri
           $git=Join-Path $env:ProgramFiles 'Git/cmd/git.exe'
           if(-not(Test-Path -LiteralPath $git)){throw 'API_GIT_LAUNCHER_MISSING'}
           $env:PATH=(Split-Path $git)+';'+$env:PATH

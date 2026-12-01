@@ -517,12 +517,12 @@ fn recorded_completion<P: ApiPort>(db: &Database, id: &str, stage: &str, summary
     cancel: &CancellationToken) -> Result<Value> {
     let field = if role == "DEVELOP" { "develop_transport" } else { "review_transport" };
     let mut incomplete = false;
-    let mut review_diagnostic = None;
+    let mut response_diagnostic = None;
     let result = transport::completion_with_review_diagnostic(api, config, key, role, input, cancel, &mut |facts| {
         summary[field] = json!(facts);
         if cas(db, id, stage, stage, summary).is_err() { incomplete = true; }
-    }, &mut |code| { review_diagnostic = Some(code); });
-    if let Some(code) = review_diagnostic { summary["review_diagnostic"] = json!(code); }
+    }, &mut |code| { response_diagnostic = Some(code); });
+    if let Some(code) = response_diagnostic { summary[if role == "DEVELOP" { "develop_diagnostic" } else { "review_diagnostic" }] = json!(code); }
     if incomplete { summary["transport_recording"] = json!("INCOMPLETE"); }
     result
 }
@@ -543,7 +543,9 @@ fn execute_staged<P: ApiPort, T: TestPort>(db: &Database, id: &str, vault: &dyn 
     let result = (|| -> Result<()> {
         let key = config::acquire(&c, vault)?;
         key.scan_json(encode(&p)?.as_bytes(), 65536)?;
-        let input = json!({"task":p.task,"files":p.files,"fixed_tests":p.tests,"scope":p.notice,"prior_issues":p.prior_issues});
+        let input = json!({"task":p.task,"files":p.files,"fixed_tests":p.tests,"scope":p.notice,"prior_issues":p.prior_issues,
+            "output_example":{"schema":"nova.api.edits/1","edits":[{"schema":"nova.relay.proposal/1","target_path":p.files[0].path,
+                "old_text":"<unique exact fragment from the supplied original>","new_text":"<evidence-based replacement preserving original line endings>","rationale":"<explain the requested bounded change>"}]}});
         summary["develop_attempts_reserved"] = json!(1);
         cas(db, id, stage, stage, &summary)?;
         validate_current(db, &p)?;
@@ -552,11 +554,12 @@ fn execute_staged<P: ApiPort, T: TestPort>(db: &Database, id: &str, vault: &dyn 
         let edits: Edits = decode(
             &serde_json::to_vec(&proposed).map_err(|_| "API_ENCODING")?,
             65536,
-        )?;
+        ).map_err(|e| { summary["develop_diagnostic"] = json!(transport::DevelopDiagnostic::Fields.code()); e })?;
         if edits.schema != "nova.api.edits/1"
             || edits.edits.is_empty()
             || edits.edits.len() > p.files.len()
         {
+            summary["develop_diagnostic"] = json!(transport::DevelopDiagnostic::EditsRules.code());
             return Err("API_PROPOSAL_INVALID");
         }
         let mut seen = BTreeSet::new();
@@ -566,8 +569,9 @@ fn execute_staged<P: ApiPort, T: TestPort>(db: &Database, id: &str, vault: &dyn 
                 .files
                 .iter()
                 .find(|f| f.path == proposal.target_path)
-                .ok_or("API_PATH_REJECTED")?;
+                .ok_or_else(|| { summary["develop_diagnostic"] = json!(transport::DevelopDiagnostic::Path.code()); "API_PATH_REJECTED" })?;
             if !seen.insert(proposal.target_path.clone()) {
+                summary["develop_diagnostic"] = json!(transport::DevelopDiagnostic::DuplicateEdit.code());
                 return Err("API_DUPLICATE_EDIT");
             }
             let raw = serde_json::to_vec(&proposal).map_err(|_| "API_ENCODING")?;
@@ -577,7 +581,17 @@ fn execute_staged<P: ApiPort, T: TestPort>(db: &Database, id: &str, vault: &dyn 
                 file.before.as_bytes(),
                 &raw,
                 false,
-            )?;
+            ).map_err(|e| {
+                use transport::DevelopDiagnostic as D;
+                let code = match e {
+                    "SCHEMA_REJECTED" => Some(D::ProposalRules), "PROPOSAL_NO_MATCH" => Some(D::NoMatch),
+                    "PROPOSAL_AMBIGUOUS" => Some(D::Ambiguous), "PROPOSAL_NOOP" => Some(D::Noop),
+                    "BOUND" => Some(D::CandidateBound), "BASE_CHANGED" | "BASE_ENCODING" | "BASE_SIGNATURE" => Some(D::Base),
+                    _ => None,
+                };
+                if let Some(code) = code { summary["develop_diagnostic"] = json!(code.code()); }
+                e
+            })?;
             changes.push(Change {
                 path: file.path.clone(),
                 candidate,

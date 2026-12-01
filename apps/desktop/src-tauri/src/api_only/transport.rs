@@ -1,5 +1,27 @@
 //! No retries, model tools, redirects or ambient proxies. Only implemented protocols can send.
 use super::*;
+/// Closed, value-free failure categories for the DEVELOP response only.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum DevelopDiagnostic {
+    OuterJson, InnerJson, ResponseBound, ResponseSafety, Envelope, Fields,
+    EditsRules, Path, DuplicateEdit, ProposalRules, NoMatch, Ambiguous, Noop, CandidateBound, Base,
+}
+impl DevelopDiagnostic {
+    pub(super) fn code(self) -> &'static str {
+        match self {
+            Self::OuterJson => "DEVELOP_OUTER_JSON", Self::InnerJson => "DEVELOP_INNER_JSON",
+            Self::ResponseBound => "DEVELOP_RESPONSE_BOUND", Self::ResponseSafety => "DEVELOP_RESPONSE_SAFETY",
+            Self::Envelope => "DEVELOP_ENVELOPE", Self::Fields => "DEVELOP_FIELDS",
+            Self::EditsRules => "DEVELOP_EDITS_RULES", Self::Path => "DEVELOP_PATH",
+            Self::DuplicateEdit => "DEVELOP_DUPLICATE_EDIT", Self::ProposalRules => "DEVELOP_PROPOSAL_RULES",
+            Self::NoMatch => "DEVELOP_NO_MATCH", Self::Ambiguous => "DEVELOP_AMBIGUOUS",
+            Self::Noop => "DEVELOP_NOOP", Self::CandidateBound => "DEVELOP_CANDIDATE_BOUND", Self::Base => "DEVELOP_BASE",
+        }
+    }
+    fn response(error: &str, json: Self) -> Self {
+        match error { "SCHEMA_REJECTED" => json, "BOUND" => Self::ResponseBound, _ => Self::ResponseSafety }
+    }
+}
 pub struct WireRequest {
     pub endpoint: String,
     pub method: String,
@@ -132,7 +154,7 @@ pub(crate) fn completion_with_review_diagnostic<P: ApiPort>(
     };
     key.scan_json(content.as_bytes(), 131072)?;
     let contract = if role == "DEVELOP" {
-        "Return only JSON {schema:nova.api.edits/1,edits:[Proposal]}. Each Proposal has exactly five String fields: schema=nova.relay.proposal/1,target_path,old_text,new_text,rationale. Only listed paths; unique replacement fragments, not whole files. old_text nonempty <=8192 UTF8 bytes, new_text<=16384, rationale<=2048; no CR/NUL in fragments. No tools or commands."
+        "Return only JSON {schema:nova.api.edits/1,edits:[Proposal]}. Each Proposal has exactly five String fields: schema=nova.relay.proposal/1,target_path,old_text,new_text,rationale. Only listed paths; unique replacement fragments, not whole files. old_text nonempty <=8192 UTF8 bytes, new_text<=16384, rationale<=2048; LF and complete CRLF are allowed; reject NUL and isolated CR. Match original UTF-8 bytes exactly, including line endings; never normalize fragments or files. Preserve the target existing line endings; do not introduce mixed line endings. Exactly two top-level fields, no unknown or duplicate keys, at least one edit and at most one per allowed file. output_example uses a current allowed path but placeholder fragments, not a valid patch or predetermined result; replace placeholders using actual evidence. No tools or commands."
     } else if role == "PM_PLAN" {
         "Return exactly JSON {schema:nova.api.pm.draft/1,action:ARRANGE_DEVELOP|CLARIFY|STOP,goal:String,requirements:String,acceptance:String,files:[String],test_recipes:[String],reason:String}. Copy selected_paths into files and allowed_test_recipe_ids into test_recipes exactly, preserving order and duplicates. test_recipes contains recipe ID strings ONLY, never program paths, argv, shell commands, or descriptions from fixed_tests. output_example is legal JSON generated for this request; retain its schema, files and test_recipes while supplying the actual requirements. Never expand scope. Provide concrete requirements and acceptance criteria or request clarification/splitting. No tools, user approval, or claims of execution."
     } else if role == "PM_DECIDE" {
@@ -155,10 +177,27 @@ pub(crate) fn completion_with_review_diagnostic<P: ApiPort>(
         cancel,
         observe,
     )?;
-    let value = key.scan_response(&raw).map_err(|e| {
-        if role == "REVIEW" { diagnostic(if e == "SCHEMA_REJECTED" { "REVIEW_JSON_PARSE" } else { "REVIEW_RESPONSE_SAFETY" }); }
-        e
-    })?;
+    let value = if role == "DEVELOP" {
+        // Same safety/parse order as scan_response; retain only the failing layer.
+        let value = key.scan_json(&raw, 131072).map_err(|e| {
+            diagnostic(DevelopDiagnostic::response(e, DevelopDiagnostic::OuterJson).code()); e
+        })?;
+        if let Some(choices) = value["choices"].as_array() {
+            for choice in choices {
+                if let Some(content) = choice["message"]["content"].as_str() {
+                    key.scan_json(content.as_bytes(), 65536).map_err(|e| {
+                        diagnostic(DevelopDiagnostic::response(e, DevelopDiagnostic::InnerJson).code()); e
+                    })?;
+                }
+            }
+        }
+        value
+    } else {
+        key.scan_response(&raw).map_err(|e| {
+            if role == "REVIEW" { diagnostic(if e == "SCHEMA_REJECTED" { "REVIEW_JSON_PARSE" } else { "REVIEW_RESPONSE_SAFETY" }); }
+            e
+        })?
+    };
     if value["model"] != c.model
         || value["choices"].as_array().is_none_or(|a| a.len() != 1)
         || value["choices"][0]["finish_reason"] != "stop"
@@ -170,12 +209,12 @@ pub(crate) fn completion_with_review_diagnostic<P: ApiPort>(
             .get("function_call")
             .is_some_and(|v| !v.is_null())
     {
-        if role == "REVIEW" { diagnostic("REVIEW_ENVELOPE"); }
+        if role == "REVIEW" { diagnostic("REVIEW_ENVELOPE"); } if role == "DEVELOP" { diagnostic(DevelopDiagnostic::Envelope.code()); }
         return Err("API_RESPONSE_INVALID");
     }
     let text = value["choices"][0]["message"]["content"]
         .as_str()
-        .ok_or_else(|| { if role == "REVIEW" { diagnostic("REVIEW_ENVELOPE"); } "API_RESPONSE_INVALID" })?;
+        .ok_or_else(|| { if role == "REVIEW" { diagnostic("REVIEW_ENVELOPE"); } if role == "DEVELOP" { diagnostic(DevelopDiagnostic::Envelope.code()); } "API_RESPONSE_INVALID" })?;
     key.scan_json(text.as_bytes(), 65536)
 }
 #[derive(Debug, Serialize)]

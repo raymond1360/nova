@@ -163,6 +163,10 @@ pub enum Severity {
     Info,
 }
 
+// Byte-preserving fragments: CR is valid only as the first byte of CRLF.
+fn invalid_fragment_newlines(s: &str) -> bool {
+    s.bytes().enumerate().any(|(i, b)| b == 0 || (b == b'\r' && s.as_bytes().get(i + 1) != Some(&b'\n')))
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Proposal {
@@ -180,8 +184,8 @@ impl Proposal {
             || self.old_text.len() > 8192
             || self.new_text.len() > 16384
             || self.rationale.len() > 2048
-            || self.old_text.contains(['\0', '\r'])
-            || self.new_text.contains(['\0', '\r'])
+            || invalid_fragment_newlines(&self.old_text)
+            || invalid_fragment_newlines(&self.new_text)
         {
             return Err("SCHEMA_REJECTED");
         }

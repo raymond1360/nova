@@ -2115,6 +2115,7 @@ fn child_rechecks_persisted_parent_grant_and_link() {
 mod pm_cases {
     use super::*;
     include!("chat_events_cases.rs");
+    include!("develop_contract_cases.rs");
     use crate::api_only::pm;
     struct PmApi {
         calls: Vec<Value>,

@@ -2441,13 +2441,19 @@ mod pm_cases {
     fn original_scan_rejects_source_exceptions_and_review_counterexamples() {
 
         for text in ["API_KEY=synthetic123", "{\"password\":\"synthetic123\"}", "https://example.invalid/?token=synthetic123", "Authorization: Bearer synthetic123", "Cookie: synthetic123", "sk-synthetic123456789", "const key=ref('synthetic123')", "<option :key=\"ref('synthetic123')\" />", "{key:foo('synthetic123')}", "const key=ref(`synthetic123`)", "{key:foo.bar\n + 'synthetic123'}", "{key:foo.bar + 'synthetic123'}", "{key:foo.bar['synthetic123']}", "{key:(foo.bar + 'synthetic123')}", "const key=ref('')\n + 'synthetic123'", "\"{key:foo.bar}\"", "`{key:foo.bar}`", "/* {key:foo.bar} */", "{key:foo.bar\n ?? 'synthetic123'}", "const r=/\"/; const text=\"{password:synthetic.value}\";", "const key=ref('')", "{key:key.value||null}"] {
-            let f=Fixture::new();std::fs::write(f.root.join("note.txt"),text).unwrap();let original=std::fs::read(f.root.join("note.txt")).unwrap();assert!(pm::prepare(&f.db,&f.vault,request(&f,f.test())).is_err(),"negative rejected");assert_eq!(f.db.conn().query_row("SELECT count(*) FROM api_pm_packets",[],|r|r.get::<_,i64>(0)).unwrap(),0);assert_eq!(f.db.conn().query_row("SELECT count(*) FROM api_task_runs",[],|r|r.get::<_,i64>(0)).unwrap(),0);assert_eq!(std::fs::read(f.root.join("note.txt")).unwrap(),original);
+            let f=Fixture::new();std::fs::write(f.root.join("note.txt"),text).unwrap();let original=std::fs::read(f.root.join("note.txt")).unwrap();
+            // These small fixtures exercise scanning, never the file-size guard.
+            assert!(text.len() <= FIRST_FILE_BYTES);
+            assert_eq!(pm::prepare(&f.db,&f.vault,request(&f,f.test())).unwrap_err(),"API_SENSITIVE_MATERIAL");
+            assert_eq!(prepare(&f.db,&f.vault,&f.task,&f.config.id,vec!["note.txt".into()],vec![f.test()]).unwrap_err(),"API_SENSITIVE_MATERIAL");assert_eq!(f.db.conn().query_row("SELECT count(*) FROM api_pm_packets",[],|r|r.get::<_,i64>(0)).unwrap(),0);assert_eq!(f.db.conn().query_row("SELECT count(*) FROM api_task_runs",[],|r|r.get::<_,i64>(0)).unwrap(),0);assert_eq!(std::fs::read(f.root.join("note.txt")).unwrap(),original);
         }
     }
     #[test]
     fn first_file_16k_bounds_and_real_target_request_sizes() {
         for size in [16384,16385] {
-            let f=Fixture::new();std::fs::write(f.root.join("note.txt"),"a".repeat(size)).unwrap();
+            let f=Fixture::new();let material="a".repeat(size);
+            assert!(safe_text(&material).is_ok(),"capacity fixture must not trigger scanning");
+            std::fs::write(f.root.join("note.txt"),&material).unwrap();
             let before:i64=f.db.conn().query_row("SELECT count(*) FROM api_pm_packets",[],|r|r.get(0)).unwrap();
             let r=pm::prepare(&f.db,&f.vault,request(&f,f.test()));
             if size==16384 {
@@ -2457,17 +2463,35 @@ mod pm_cases {
                 let ready=pm::confirm(&f.db,&f.vault,id).unwrap();assert_eq!(ready["phase"],"READY");
                 let mut exec=FakeApi::default();let mut tests=FakeTests{state:"PASS",calls:0};assert!(pm::execute(&f.db,&f.vault,id,&mut api,&mut exec,&mut tests,&CancellationToken::new()).is_err());assert!(exec.calls.is_empty());
                 std::fs::write(f.root.join("note.txt"),"b".repeat(size)).unwrap();assert!(pm::approve(&f.db,id,ready["execution_approval_digest"].as_str().unwrap()).is_err());
-            } else {assert!(r.is_err());assert_eq!(before,f.db.conn().query_row("SELECT count(*) FROM api_pm_packets",[],|r|r.get::<_,i64>(0)).unwrap());assert_eq!(f.db.conn().query_row("SELECT count(*) FROM api_task_runs",[],|r|r.get::<_,i64>(0)).unwrap(),0);assert!(prepare(&f.db,&f.vault,&f.task,&f.config.id,vec!["note.txt".into()],vec![f.test()]).is_err());}
+            } else {
+                assert_eq!(r.unwrap_err(),"FILE_BOUND");
+                assert_eq!(before,f.db.conn().query_row("SELECT count(*) FROM api_pm_packets",[],|r|r.get::<_,i64>(0)).unwrap());
+                assert_eq!(prepare(&f.db,&f.vault,&f.task,&f.config.id,vec!["note.txt".into()],vec![f.test()]).unwrap_err(),"FILE_BOUND");
+                for table in ["api_task_runs","api_task_scopes"] {
+                    assert_eq!(f.db.conn().query_row(&format!("SELECT count(*) FROM {table}"),[],|r|r.get::<_,i64>(0)).unwrap(),0);
+                }
+                assert_eq!(std::fs::read(f.root.join("note.txt")).unwrap(),material.as_bytes());
+            }
         }
         let f=Fixture::new();let mut req=request(&f,f.test());req.paths=vec!["note.txt".into(),"two.txt".into(),"three.txt".into()];
         for path in &req.paths {std::fs::write(f.root.join(path),"a".repeat(16384)).unwrap();}
         assert_eq!(pm::prepare(&f.db,&f.vault,req).unwrap_err(),"API_CONTEXT_BOUND");
         assert_eq!(f.db.conn().query_row("SELECT count(*) FROM api_pm_packets",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-        let f=Fixture::new();let path="apps/desktop/src/components/ApiTaskPanel.vue";let target=include_str!("../../../src/components/ApiTaskPanel.vue");assert!(target.len()<=FIRST_FILE_BYTES);std::fs::create_dir_all(f.root.join("apps/desktop/src/components")).unwrap();std::fs::create_dir_all(f.root.join("apps/desktop/node_modules/vitest")).unwrap();std::fs::write(f.root.join(path),target).unwrap();std::fs::write(f.root.join("apps/desktop/node_modules/vitest/vitest.mjs"),"// synthetic identity only").unwrap();
+        let f=Fixture::new();let path="apps/desktop/src/components/ApiTaskPanel.vue";let target=include_str!("../../../src/components/ApiTaskPanel.vue");std::fs::create_dir_all(f.root.join("apps/desktop/src/components")).unwrap();std::fs::create_dir_all(f.root.join("apps/desktop/node_modules/vitest")).unwrap();std::fs::write(f.root.join(path),target).unwrap();std::fs::write(f.root.join("apps/desktop/node_modules/vitest/vitest.mjs"),"// synthetic identity only").unwrap();
         let node=std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|p|p.join("node.exe")).find(|p|p.is_file()).unwrap();let mut spec=f.test();spec.file=path.into();spec.program=node;spec.recipe="nova_vitest_api2".into();let mut req=request(&f,spec);req.paths=vec![path.into()];req.goal="Fix legacy empty recipe risk label only".into();
-        let target_result=pm::prepare(&f.db,&f.vault,req);
-        assert_eq!(target_result.unwrap_err(),"API_SENSITIVE_MATERIAL");
-        println!("TARGET_REJECTED_CONSERVATIVE_CONTEXT raw_bytes={}",target.len());
+        // The live frontend is an input, not a promise that its size stays <=16KiB.
+        // An oversized file must fail before scanning; independent small fixtures
+        // above cover sensitive-material rejection even when this branch is capped.
+        let expected_error=if target.len()>FIRST_FILE_BYTES {"FILE_BOUND"} else {"API_SENSITIVE_MATERIAL"};
+        let original_task=encode(&f.db.task(&f.task).unwrap()).unwrap();
+        assert_eq!(pm::prepare(&f.db,&f.vault,req).unwrap_err(),expected_error);
+        assert_eq!(prepare(&f.db,&f.vault,&f.task,&f.config.id,vec![path.into()],vec![{let mut t=f.test();t.file=path.into();t}]).unwrap_err(),expected_error);
+        for table in ["api_pm_packets","api_task_runs","api_task_scopes"] {
+            assert_eq!(f.db.conn().query_row(&format!("SELECT count(*) FROM {table}"),[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        }
+        assert_eq!(encode(&f.db.task(&f.task).unwrap()).unwrap(),original_task);
+        assert_eq!(std::fs::read(f.root.join(path)).unwrap(),target.as_bytes());
+        println!("TARGET_REJECTED raw_bytes={} first_file_limit={} reason={expected_error}",target.len(),FIRST_FILE_BYTES);
 
         let key=config::acquire(&config::load_config(&f.db,&f.config.id).unwrap(),&f.vault).unwrap();for input in [json!({"data":"x".repeat(131073)}),json!({"data":"\\".repeat(40000)})] {let mut w=FakeApi::default();assert_eq!(transport::completion(&mut w,&f.config,&key,"DEVELOP",&input,&CancellationToken::new(),&mut |_|{}).unwrap_err(),"API_CONTEXT_BOUND");assert!(w.calls.is_empty());}
     }

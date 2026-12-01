@@ -49,3 +49,16 @@ describe('task receipt identity and late reads',()=>{
   expect(ipc.mock.calls.every(c=>['api_only_catalog','api_only_configs','api_only_cleanup_status','api_only_task_report'].includes(c[0]))).toBe(true)
  })
 })
+
+describe('fixed chat-event recipe selection',()=>{
+ it('offers only the named chat-event suite without sending or approving on selection',async()=>{
+  const root=await mount()
+  const option=all(root,n=>n.kind==='option'&&n.props.value==='nova_vitest_chat_events')
+  expect(option).toHaveLength(1)
+  expect(option[0].textContent).toContain('chatEvents.test.ts')
+  const select=all(root,n=>n.kind==='select'&&all(n,c=>c.kind==='option'&&c.props.value==='nova_vitest_chat_events').length===1)[0]
+  expect(select).toBeDefined()
+  select.value='nova_vitest_chat_events';select.dispatchEvent(new Event('change'));await settle()
+  expect(ipc.mock.calls.every(c=>['api_only_catalog', 'api_only_configs', 'api_only_cleanup_status', 'api_only_task_report'].includes(c[0]))).toBe(true)
+ })
+})

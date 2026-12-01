@@ -25,13 +25,14 @@ pub fn freeze(
         .file_name()
         .and_then(|s| s.to_str())
         .is_some_and(|s| s.eq_ignore_ascii_case("node.exe"));
-    if is_node != (t.recipe == "nova_vitest_api2") {
+    if is_node != matches!(t.recipe.as_str(), "nova_vitest_api2" | "nova_vitest_chat_events") {
         return Err("API_TEST_PROGRAM_RECIPE_MISMATCH");
     }
     let (argv,notice)=match t.recipe.as_str(){
  ""|"content"=>(vec!["-I".into(),"-S".into(),"-c".into(),CHECKER.into(),root.join(&t.file).to_string_lossy().into(),t.contains.clone()],"Read-only content assertion. Trust selected Python installation including adjacent DLL/stdlib; executable hash does not cover dependencies."),
  "python_unittest"=>{let _guard=Guard::open(&root.join("tests"),true).map_err(|_|"API_UNITTEST_DIRECTORY_MISSING")?;(vec!["-I".into(),"-S".into(),"-B".into(),"-c".into(),UNIT_WRAPPER.into()],"Executes project tests and their imports with current user permissions; may write files/spawn children/access network. Trust this project's code/dependencies and selected Python DLL/stdlib; program hash is not dependency proof. No installation or environment repair. NOT an OS sandbox.")},
  "nova_vitest_api2"=>{cwd=root.join("apps/desktop");let _dir=Guard::open(&cwd,true).map_err(|_|"API_NOVA_TEST_DEPENDENCY_MISSING")?;let _module=Guard::open(&cwd.join("node_modules/vitest/vitest.mjs"),false).map_err(|_|"API_NOVA_TEST_DEPENDENCY_MISSING")?;(vec!["node_modules/vitest/vitest.mjs".into(),"run".into(),"src/apiTaskPanel.interaction.test.ts".into(),"--maxWorkers=1".into(),"--minWorkers=1".into()],"Nova fixed Vitest API-panel suite executes trusted project/Vite configuration, node_modules and tests, may write caches/spawn/access network. No installation; NOT an OS sandbox. Trust Node runtime and project dependencies; program hash does not cover them.")},
+ "nova_vitest_chat_events"=>{cwd=root.join("apps/desktop");let _dir=Guard::open(&cwd,true).map_err(|_|"API_NOVA_TEST_DEPENDENCY_MISSING")?;let _module=Guard::open(&cwd.join("node_modules/vitest/vitest.mjs"),false).map_err(|_|"API_NOVA_TEST_DEPENDENCY_MISSING")?;let _test=Guard::open(&cwd.join("src/chatEvents.test.ts"),false).map_err(|_|"API_NOVA_TEST_FILE_MISSING")?;(vec!["node_modules/vitest/vitest.mjs".into(),"run".into(),"src/chatEvents.test.ts".into(),"--maxWorkers=1".into(),"--minWorkers=1".into(),"--passWithNoTests=false".into()],"Nova fixed chat-event Vitest suite executes trusted project configuration, node_modules and frozen tests; may write caches/spawn/access network. No installation or repair; NOT an OS sandbox. Trust Node runtime and project dependencies; executable hash is not dependency proof. Zero tests must fail.")},
  _=>return Err("API_TEST_RECIPE_UNSUPPORTED")};
     Ok((argv, env, notice.into(), cwd))
 }

@@ -59,7 +59,7 @@ async function decide(accepted:boolean){await action(async()=>{if(!accepted&&!fe
 <button :disabled="!configId" @click="deleteKey">删除Key</button>
 <fieldset :disabled="locked"><legend>2. 文件及固定测试</legend>
 <label>项目内相对文件路径（每行一个，最多3个）<textarea v-model="paths" placeholder="例如 src/example.py" /></label>
-<label>测试配方<select v-model="recipe"><option value="nova_vitest_api2">Nova前端API面板固定Vitest回归</option><option value="python_unittest">Python unittest：执行项目 tests/test_*.py</option><option value="content">只读内容断言（不是单元测试）</option></select></label>
+<label>测试配方<select v-model="recipe"><option value="nova_vitest_api2">Nova前端API面板固定Vitest回归</option><option value="nova_vitest_chat_events">Nova聊天事件固定Vitest回归（仅 chatEvents.test.ts）</option><option value="python_unittest">Python unittest：执行项目 tests/test_*.py</option><option value="content">只读内容断言（不是单元测试）</option></select></label>
 <label>已安装的测试程序（Nova配方选Node，Python配方选Python）<input v-model="program" placeholder="项目以外的 node.exe 或 python.exe 完整路径" /></label><button @click="chooseProgram">选择程序</button>
 <label v-if="recipe==='content'">文件必须包含<input v-model="contains" /></label>
 <label><input v-model="allowRepair" type="checkbox" />预先允许同一范围内自动整改一次（最多4次模型请求，不扩大文件、测试、配置或费用条件）</label>

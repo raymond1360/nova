@@ -53,7 +53,7 @@ const responseProgress=computed(()=>{
 const draftReasons:Record<string,string>={API_PM_DRAFT_SCHEMA_REJECTED:'派单格式版本不符合要求。',API_PM_DRAFT_ACTION_REJECTED:'派单动作不在允许范围。',API_PM_DRAFT_REASON_REJECTED:'派单说明超过允许长度。',API_PM_DRAFT_GOAL_REJECTED:'派单目标不能为空。',API_PM_DRAFT_REQUIREMENTS_REJECTED:'派单需求超过允许长度。',API_PM_DRAFT_ACCEPTANCE_REJECTED:'验收标准超过允许长度。',API_PM_DRAFT_FILES_REJECTED:'派单文件必须与本次选定文件完全一致，不允许扩围。',API_PM_DRAFT_REJECTED:'派单未通过合同校验；旧记录未记录具体字段原因。'}
 const failureMessage=computed(()=>{
  if(failureCode.value==='API_PM_DRAFT_TEST_RECIPES_REJECTED'){
-  const ids=(record.value?.packet?.tests??[]).map((t:any)=>t.specification?.recipe).filter((s:any)=>['python_unittest','content','nova_vitest_api2',''].includes(s)).map((s:string)=>s||'空字符串（兼容配方）')
+  const ids=(record.value?.packet?.tests??[]).map((t:any)=>t.specification?.recipe).filter((s:any)=>['python_unittest','content','nova_vitest_api2','nova_vitest_chat_events',''].includes(s)).map((s:string)=>s||'空字符串（兼容配方）')
   return `测试配方须使用已批准的${ids.length?ids.join('、'):'测试配方'}编号，不能返回程序路径、命令或说明文本。`
  }
  if(draftReasons[failureCode.value])return draftReasons[failureCode.value]
@@ -115,7 +115,7 @@ onUnmounted(()=>{alive=false})
 <label>产品经理模型<select v-model="pm"><option value="">请选择配置</option><option v-for="c in configs" :key="c.config.id" :value="c.config.id" :disabled="!c.adapter_ready">{{c.config.provider}} / {{c.config.model}}{{c.adapter_ready?'':'（未适配）'}}</option></select></label>
 <label>开发及独立审核模型<select v-model="execution"><option value="">请选择配置</option><option v-for="c in configs" :key="c.config.id" :value="c.config.id" :disabled="!c.adapter_ready">{{c.config.provider}} / {{c.config.model}}</option></select></label>
 <label>您希望完成什么<textarea v-model="goal" /></label><label>允许修改的相对文件路径（每行一个，最多3个）<textarea v-model="paths" /></label>
-<label>固定测试<select v-model="recipe"><option value="python_unittest">Python unittest项目测试</option><option value="nova_vitest_api2">Nova前端API面板固定Vitest回归</option><option value="content">内容断言（不是单元测试）</option></select></label>
+<label>固定测试<select v-model="recipe"><option value="python_unittest">Python unittest项目测试</option><option value="nova_vitest_api2">Nova前端API面板固定Vitest回归</option><option value="nova_vitest_chat_events">Nova聊天事件固定Vitest回归（仅 chatEvents.test.ts）</option><option value="content">内容断言（不是单元测试）</option></select></label>
 <label>项目以外的测试程序完整路径<input v-model="program" /></label><button @click="choose">选择测试程序</button><label v-if="recipe==='content'">必须包含<input v-model="contains" /></label>
 <label><input v-model="repair" type="checkbox" />允许同范围、原期限内自动整改一次；不授权扩围或延长期限</label><button @click="prepare">预览规划请求</button>
 </fieldset>

@@ -26,6 +26,7 @@ foreach($caseName in $cases){
  Put 'ev/result.json' (@{schema='nova.relay.local-validation/1';commands=@(@{name='sh1-wrapper';state='COMPLETE';exit_code=1})}|ConvertTo-Json -Depth 8)
  $secret='SYNTHETIC_SECRET_MUST_NOT_EXPORT_8fd372'
  $failureText="test scheduler::synthetic::fails ... FAILED`n---- scheduler::synthetic::fails stdout ----`nthread 'scheduler::synthetic::fails' panicked at C:\Users\$secret\scheduler\example.rs:42:7:`nassertion ``left == right`` failed: $secret`n  left: `"$secret`"`n right: `"safe`"`nAuthorization: Bearer $secret`nOPENAI_API_KEY=$secret`nraw arbitrary error $secret`ntest result: FAILED. 907 passed; 1 failed; 19 ignored; 0 measured; 0 filtered out; finished in 957.25s`n"
+ $failureText="CHAT_DEPENDENCY_IO stage=ReadDir kind=NotFound os=3`nCHAT_DEPENDENCY_IO stage=$secret kind=Other os=NONE`nCHAT_DEPENDENCY_IO stage=ReadDir kind=Other os=3 $secret`n"+$failureText
  if($caseName -eq 'truncated'){for($i=0;$i -lt 12;$i++){$failureText+="test scheduler::synthetic::fails$i ... FAILED`n"};$failureText+=('x'*2048)+$secret+"`n"}
  if($caseName -eq 'oversize-log'){$failureText='x'*(16777216+1)}
  Put 'ev/sh1-regression/default-tests.stdout.log' $failureText
@@ -41,6 +42,7 @@ foreach($caseName in $cases){
   Check ($testFirst.stdout.failed_tests -contains 'scheduler::synthetic::fails') 'failed name'
   Check ($testFirst.stdout.context -contains 'PANIC_AT example.rs:42:7') 'source location path stripped'
   Check ($testFirst.stdout.context -contains 'ASSERTION_FAILED; expression/message withheld') 'assertion context'
+  Check ($testFirst.stdout.context -contains 'CHAT_DEPENDENCY_IO stage=ReadDir kind=NotFound os=3') 'fixed dependency diagnostic exported'
   Check ($testFirst.stderr.context -contains 'RUST_ERROR_E0308; message withheld') 'stderr context'
   Check ($testFirst.stdout.sha256 -eq (Get-FileHash (Join-Path $env:AR0_ROOT 'ev/sh1-regression/default-tests.stdout.log')).Hash.ToLowerInvariant()) 'original hash'
   if($caseName -eq 'truncated'){Check ($testFirst.stdout.truncated -and $testFirst.stdout.failed_tests.Count -eq 4) 'truncation retained hash'}

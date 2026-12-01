@@ -13,13 +13,34 @@ fn chat_files(f: &Fixture) {
     std::fs::write(f.root.join(CHAT_PATH), CHAT_SOURCE).unwrap();
     std::fs::write(f.root.join("apps/desktop/src/chatEvents.test.ts"), CHAT_TEST).unwrap();
 }
+#[derive(Clone, Copy, Debug)]
+enum ChatCopyStage { CreateDir, ReadDir, ReadEntry, FileType, CopyFile, CopyConfig }
+fn chat_copy_io<T>(stage: ChatCopyStage, result: std::io::Result<T>) -> T {
+    result.unwrap_or_else(|error| {
+        // No Display/Debug of the OS error: those can contain arbitrary paths/text.
+        let kind = match error.kind() {
+            std::io::ErrorKind::NotFound => "NotFound",
+            std::io::ErrorKind::PermissionDenied => "PermissionDenied",
+            std::io::ErrorKind::AlreadyExists => "AlreadyExists",
+            std::io::ErrorKind::InvalidInput => "InvalidInput",
+            std::io::ErrorKind::InvalidData => "InvalidData",
+            std::io::ErrorKind::TimedOut => "TimedOut",
+            std::io::ErrorKind::Interrupted => "Interrupted",
+            std::io::ErrorKind::Other => "Other",
+            _ => "UNKNOWN",
+        };
+        let os = error.raw_os_error().map(|n|n.to_string()).unwrap_or_else(||"NONE".into());
+        panic!("CHAT_DEPENDENCY_IO stage={stage:?} kind={kind} os={os}");
+    })
+}
 fn copy_chat_dependencies(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry=entry.unwrap(); let target=to.join(entry.file_name());
-        assert!(!entry.file_type().unwrap().is_symlink(), "fixture requires physical dependencies");
-        if entry.file_type().unwrap().is_dir() { copy_chat_dependencies(&entry.path(), &target); }
-        else { std::fs::copy(entry.path(), target).unwrap(); }
+    chat_copy_io(ChatCopyStage::CreateDir, std::fs::create_dir_all(to));
+    for entry in chat_copy_io(ChatCopyStage::ReadDir, std::fs::read_dir(from)) {
+        let entry=chat_copy_io(ChatCopyStage::ReadEntry, entry); let target=to.join(entry.file_name());
+        let kind=chat_copy_io(ChatCopyStage::FileType, entry.file_type());
+        assert!(!kind.is_symlink(), "fixture requires physical dependencies");
+        if kind.is_dir() { copy_chat_dependencies(&entry.path(), &target); }
+        else { chat_copy_io(ChatCopyStage::CopyFile, std::fs::copy(entry.path(), target)); }
     }
 }
 struct ChatWire { calls: Vec<(String, Vec<u8>)> }
@@ -53,7 +74,7 @@ fn chat_events_real_vitest_red_green_and_five_stage_public_pm_chain() {
     let f=Fixture::new();chat_files(&f);
     let desktop=f.root.join("apps/desktop");
     for file in ["package.json","package-lock.json","vite.config.ts","vitest.config.ts"] {
-        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join(file),desktop.join(file)).unwrap();
+        chat_copy_io(ChatCopyStage::CopyConfig, std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join(file),desktop.join(file)));
     }
     copy_chat_dependencies(&Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("node_modules"), &desktop.join("node_modules"));
     let spec=chat_spec(&f);
@@ -124,4 +145,20 @@ fn chat_events_fixed_runner_failure_timeout_and_output_limit_never_pass() {
         let p=prepare(&f.db,&f.vault,&f.task,&f.config.id,vec![CHAT_PATH.into()],vec![chat_spec(&f)]).unwrap();
         let e=FixedTestRunner.run(&p.tests[0],&f.root,&CancellationToken::new()).unwrap();assert_eq!(e.status,expected);
     }
+}
+#[test]
+fn chat_events_dependency_copy_diagnostics_are_bounded() {
+    let f=Fixture::new();
+    let err=std::panic::catch_unwind(|| copy_chat_dependencies(&f.root.join("missing"), &f.root.join("destination"))).unwrap_err();
+    let message=err.downcast_ref::<String>().unwrap();
+    assert!(message.starts_with("CHAT_DEPENDENCY_IO stage=ReadDir kind=NotFound os="));
+    assert!(message.len()<128 && !message.contains(&*f.root.to_string_lossy()));
+    for kind in [std::io::ErrorKind::PermissionDenied,std::io::ErrorKind::Other] {
+        let err=std::panic::catch_unwind(||chat_copy_io::<()>(ChatCopyStage::CopyFile,Err(std::io::Error::new(kind,"SYNTHETIC_SECRET arbitrary/path environment=value")))).unwrap_err();
+        let message=err.downcast_ref::<String>().unwrap();
+        assert!(message.len()<128 && message.ends_with("os=NONE"));
+        for forbidden in ["SECRET","arbitrary","environment","path"] { assert!(!message.contains(forbidden)); }
+    }
+    let err=std::panic::catch_unwind(||chat_copy_io::<()>(ChatCopyStage::CopyConfig,Err(std::io::Error::from_raw_os_error(5)))).unwrap_err();
+    assert_eq!(err.downcast_ref::<String>().unwrap(),"CHAT_DEPENDENCY_IO stage=CopyConfig kind=PermissionDenied os=5");
 }

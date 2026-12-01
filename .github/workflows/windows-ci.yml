@@ -596,6 +596,24 @@ jobs:
           # Dependencies only. No build/cache restoration and no fake CLI before SH1.
           cargo fetch --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 
+      - name: Set up pinned Node for default Rust integration tests
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.14.0'
+          architecture: x64
+          package-manager-cache: false
+
+      - name: Prepare locked frontend dependencies for default Rust integration tests
+        working-directory: apps/desktop
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if ((node --version).Trim() -ne 'v24.14.0') { throw 'Node version mismatch' }
+          if ((node -p 'process.arch').Trim() -ne 'x64') { throw 'Node architecture mismatch' }
+          npm install --global npm@11.9.0 --ignore-scripts --no-audit --no-fund
+          if ((npm --version).Trim() -ne '11.9.0') { throw 'npm version mismatch' }
+          npm ci --no-audit --no-fund
+
       - name: Run unchanged AR0 validation script
         id: ar0_run
         timeout-minutes: 62
@@ -876,6 +894,7 @@ jobs:
                 elseif($line -cmatch "^thread '(?<test>[A-Za-z_][A-Za-z0-9_:]{0,255})' (?:\([0-9]+\) )?panicked at (?<file>(?:[A-Za-z0-9_./\\:-]+[/\\])?[A-Za-z_][A-Za-z0-9_-]{0,63}\.rs):(?<row>[0-9]{1,7}):(?<col>[0-9]{1,5}):?$") {
                   $test=$Matches.test; $file=($Matches.file -split '[/\\]')[-1];$context="PANIC_AT ${file}:$($Matches.row):$($Matches.col)"
                 }
+                elseif($line -cmatch '^CHAT_DEPENDENCY_IO stage=(CreateDir|ReadDir|ReadEntry|FileType|CopyFile|CopyConfig) kind=(NotFound|PermissionDenied|AlreadyExists|InvalidInput|InvalidData|TimedOut|Interrupted|Other|UNKNOWN) os=(NONE|-?[0-9]{1,10})$'){$context=$line}
                 elseif($line -cmatch '^assertion `[^`\r\n]{1,256}` failed.*$'){$context='ASSERTION_FAILED; expression/message withheld'}
                 elseif($line -cmatch '^assertion failed: .+$'){$context='ASSERTION_FAILED; expression withheld'}
                 elseif($line -cmatch '^\s*(left|right): .+$'){$context=$Matches[1].ToUpperInvariant()+'_OPERAND_WITHHELD'}
@@ -1043,6 +1062,24 @@ jobs:
           rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
           if((rustc --version) -notmatch '^rustc 1\.98\.0 '){throw 'API_RUST_VERSION'}
           cargo fetch --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: Set up pinned Node for default Rust integration tests
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.14.0'
+          architecture: x64
+          package-manager-cache: false
+
+      - name: Prepare locked frontend dependencies for default Rust integration tests
+        working-directory: apps/desktop
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if ((node --version).Trim() -ne 'v24.14.0') { throw 'Node version mismatch' }
+          if ((node -p 'process.arch').Trim() -ne 'x64') { throw 'Node architecture mismatch' }
+          npm install --global npm@11.9.0 --ignore-scripts --no-audit --no-fund
+          if ((npm --version).Trim() -ne '11.9.0') { throw 'npm version mismatch' }
+          npm ci --no-audit --no-fund
+
       - name: Run API injected validation only
         id: api_run
         timeout-minutes: 93

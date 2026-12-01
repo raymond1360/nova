@@ -91,3 +91,29 @@ foreach($file in Get-ChildItem $public -File){Check (-not ([IO.File]::ReadAllTex
 Write-Output 'PASS unknown-hostile-missing-oversize'
 Write-Output 'PASS exact-sh1-exporter-failure-manifest'
 Write-Output 'SH1_FAILURE_DIAGNOSTICS_SYNTHETIC_PASS'
+
+# Actual API finally-assignment wiring; no API runner, cargo, or network is started.
+$apiSource=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'test_scheduler_api_injected.ps1'))
+$apiAst=[Management.Automation.Language.Parser]::ParseInput($apiSource,[ref]$null,[ref]$null)
+$readAssignment=$apiAst.Find({param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$oldRelayFailure'},$true)
+$checksAssignment=$apiAst.Find({param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$checks'},$true)
+Check ($null -ne $readAssignment -and $checksAssignment.Extent.Text.Contains('old_relay_failure=$oldRelayFailure')) 'actual API failure assignment extracted'
+$savedEvidence=$EvidenceDirectory
+$EvidenceDirectory=Join-Path $savedEvidence 'api-wiring'
+New-Item -ItemType Directory (Join-Path $EvidenceDirectory 'old-relay/sh1-regression') -Force | Out-Null
+$inner=Join-Path $EvidenceDirectory 'old-relay/sh1-regression/result.json'
+Put $inner @{failure_detail=@{schema='nova.sh1.failure-detail/1';stage='DEFAULT_REGRESSION';classification='FIXED_COMMAND_FAILED';line=74;column=5;facts=@{};raw=$secret;logs=@()}}
+foreach($case in @('valid','missing','invalid','pass')){
+ if($case -eq 'missing'){Remove-Item -LiteralPath $inner}
+ if($case -eq 'invalid'){Put $inner @{failure_detail=@{schema=$secret;raw=$secret}}}
+ $verdict=if($case -eq 'pass'){'PASS'}else{'FAIL'}
+ . ([scriptblock]::Create($readAssignment.Extent.Text))
+ . ([scriptblock]::Create($checksAssignment.Extent.Text))
+ if($case -eq 'valid'){Check ($checks.old_relay_failure.stage -eq 'DEFAULT_REGRESSION' -and $checks.old_relay_failure.classification -eq 'FIXED_COMMAND_FAILED') 'API retains actual inner projection'}
+ elseif($case -eq 'pass'){Check ($null -eq $checks.old_relay_failure) 'success has no synthetic failure'}
+ else{Check ($checks.old_relay_failure.state -eq 'MISSING_OR_INVALID') 'missing evidence never inferred'}
+ $wire=$checks.old_relay_failure|ConvertTo-Json -Depth 20
+ Check (-not ([string]$wire).Contains($secret) -and ([string]$wire).Length -lt 4096) 'API bounded secret-free projection'
+}
+$EvidenceDirectory=$savedEvidence
+Write-Output 'PASS api-old-relay-existing-diagnostic-wiring'

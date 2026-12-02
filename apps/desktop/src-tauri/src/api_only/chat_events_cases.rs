@@ -1,6 +1,8 @@
 // Included only by the existing cfg(test) PM harness. No production trust hook.
 const CHAT_PATH: &str = "apps/desktop/src/chatEvents.ts";
-const CHAT_SOURCE: &str = include_str!("../../../src/chatEvents.ts");
+// Frozen unpatched input: the red baseline must not track repaired production code.
+const CHAT_SOURCE: &str = include_str!("fixtures/chatEvents.unpatched.ts.fixture");
+const CHAT_PRODUCTION: &str = include_str!("../../../src/chatEvents.ts");
 const CHAT_TEST: &str = include_str!("fixtures/chatEvents.test.ts.fixture");
 fn chat_spec(f: &Fixture) -> FixedTest {
     FixedTest { recipe: "nova_vitest_chat_events".into(),
@@ -91,6 +93,15 @@ fn chat_events_real_vitest_red_green_and_five_stage_public_pm_chain() {
     let red=FixedTestRunner.run(t,&f.root,&CancellationToken::new()).unwrap();
     assert_eq!(red.status,"FAIL");assert_eq!(red.exit_code,Some(1));
     assert!(red.stdout.contains("3 failed"),"{} {}",red.stdout,red.stderr);
+    // Independently run the current production bytes against the same frozen suite.
+    // Only the temporary project changes; restore the approved preimage before the PM chain.
+    std::fs::write(f.root.join(CHAT_PATH), CHAT_PRODUCTION).unwrap();
+    let production = FixedTestRunner.run(t,&f.root,&CancellationToken::new()).unwrap();
+    assert_eq!(production.status,"PASS");assert_eq!(production.exit_code,Some(0));
+    assert!(production.stdout.contains("6 passed"),"{} {}",production.stdout,production.stderr);
+    assert_eq!(std::fs::read(desktop.join("src/chatEvents.test.ts")).unwrap(),CHAT_TEST.as_bytes());
+    println!("CHAT_PRODUCTION_TEST status={} exit={:?} six_passed=true",production.status,production.exit_code);
+    std::fs::write(f.root.join(CHAT_PATH), CHAT_SOURCE).unwrap();
     pm::approve(&f.db,id,ready["execution_approval_digest"].as_str().unwrap()).unwrap();
     let mut execution=ChatWire{calls:vec![]};
     let done=pm::execute(&f.db,&f.vault,id,&mut planning,&mut execution,&mut FixedTestRunner,&CancellationToken::new()).unwrap();

@@ -6,6 +6,12 @@ export function applyStreamChunk(
 ) {
   const message = messages.find((item) => item.id === event.message_id)
   if (!message) return
+  if (
+    message.status === 'complete' ||
+    message.status === 'interrupted' ||
+    message.status === 'error'
+  )
+    return
   message.content += event.content_delta
   message.status = 'streaming'
   if (event.request_id) {

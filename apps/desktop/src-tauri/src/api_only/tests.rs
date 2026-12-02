@@ -12,10 +12,18 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target/api-only-tests")
-            .join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&root).unwrap();
+        // Use the existing OS temporary-directory facility, not the source tree.
+        // Create a unique leaf exclusively; retain it for failure diagnostics as before.
+        let temp = std::env::temp_dir();
+        assert!(temp.is_absolute(), "API fixture temp must be absolute");
+        let temp_identity = temp.canonicalize().unwrap();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors().nth(3).unwrap().canonicalize().unwrap();
+        assert!(!temp_identity.starts_with(&source), "API fixture temp must be outside source");
+        let root = temp.join(format!("nova-api-only-tests-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        assert!(!root.canonicalize().unwrap().starts_with(&source));
+        println!("API_ONLY_FIXTURE_ROOT {}", root.display());
         std::fs::write(root.join("note.txt"), b"Alpha \xc3\x84\r\nend\r\n").unwrap();
         let db = Database::memory().unwrap();
         db.migrate().unwrap();
@@ -104,6 +112,16 @@ impl Fixture {
         approve(&self.db, &p.id, &hash(encode(&p).unwrap().as_bytes())).unwrap();
         p
     }
+}
+#[test]
+fn fixture_roots_are_external_unique_and_independent() {
+    let first = Fixture::new();
+    let second = Fixture::new();
+    assert_ne!(first.root, second.root);
+    assert_ne!(Guard::open(&first.root, true).unwrap().identity,
+               Guard::open(&second.root, true).unwrap().identity);
+    std::fs::write(first.root.join("note.txt"), b"first fixture only").unwrap();
+    assert_eq!(std::fs::read(second.root.join("note.txt")).unwrap(), b"Alpha \xc3\x84\r\nend\r\n");
 }
 #[derive(Default)]
 struct FakeApi {

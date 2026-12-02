@@ -5,6 +5,18 @@ $ErrorActionPreference='Stop'
 $failureDetail=$null;$diagnosticFacts=@{};$compilerErrors=$null
 $repo=Split-Path -Parent $PSScriptRoot
 if(-not [IO.Path]::IsPathRooted($EvidenceDirectory) -or (Test-Path -LiteralPath $EvidenceDirectory)){throw 'New absolute evidence directory required'}
+# Common API fixtures inherit command-temp; reject unsupported roots before creation.
+if($EvidenceDirectory -match '(^|[\\/])\.\.?([\\/]|$)|[. ]([\\/]|$)' -or ($EvidenceDirectory.ToCharArray() | Where-Object {$_ -eq ':'}).Count -ne 1){throw 'FIXTURE_TEMP_ROOT_REJECTED'}
+$EvidenceDirectory=[IO.Path]::GetFullPath($EvidenceDirectory)
+$sourceRoot=[IO.Path]::GetFullPath($repo).TrimEnd('\')
+if($EvidenceDirectory -notmatch '^[A-Za-z]:\\' -or $EvidenceDirectory.Length -gt 160 -or
+   $EvidenceDirectory -match '[\x00-\x1f]|[~]' -or
+   $EvidenceDirectory -match '(?i)\\(appdata|\.ssh|\.aws|credentials)(\\|$)' -or
+   $EvidenceDirectory.Equals($sourceRoot,[StringComparison]::OrdinalIgnoreCase) -or
+   $EvidenceDirectory.StartsWith($sourceRoot+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'FIXTURE_TEMP_ROOT_REJECTED'}
+for($parent=[IO.DirectoryInfo]::new($EvidenceDirectory).Parent;$null -ne $parent;$parent=$parent.Parent){
+ if($parent.Exists -and ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'FIXTURE_TEMP_ROOT_REJECTED'}
+}
 New-Item -ItemType Directory -Path $EvidenceDirectory | Out-Null
 if(-not $TargetDirectory){$TargetDirectory=Join-Path $EvidenceDirectory 'target'}
 if(-not [IO.Path]::IsPathRooted($TargetDirectory)){throw 'Absolute target required'}

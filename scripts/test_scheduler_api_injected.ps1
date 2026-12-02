@@ -3,6 +3,18 @@ param([Parameter(Mandatory)][string]$EvidenceDirectory,[string]$TargetDirectory)
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
 if(-not [IO.Path]::IsPathRooted($EvidenceDirectory) -or (Test-Path -LiteralPath $EvidenceDirectory)){throw 'New absolute evidence directory required'}
+# Common API fixtures inherit command-temp; reject unsupported roots before creation.
+if($EvidenceDirectory -match '(^|[\\/])\.\.?([\\/]|$)|[. ]([\\/]|$)' -or ($EvidenceDirectory.ToCharArray() | Where-Object {$_ -eq ':'}).Count -ne 1){throw 'FIXTURE_TEMP_ROOT_REJECTED'}
+$EvidenceDirectory=[IO.Path]::GetFullPath($EvidenceDirectory)
+$sourceRoot=[IO.Path]::GetFullPath($repo).TrimEnd('\')
+if($EvidenceDirectory -notmatch '^[A-Za-z]:\\' -or $EvidenceDirectory.Length -gt 160 -or
+   $EvidenceDirectory -match '[\x00-\x1f]|[~]' -or
+   $EvidenceDirectory -match '(?i)\\(appdata|\.ssh|\.aws|credentials)(\\|$)' -or
+   $EvidenceDirectory.Equals($sourceRoot,[StringComparison]::OrdinalIgnoreCase) -or
+   $EvidenceDirectory.StartsWith($sourceRoot+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'FIXTURE_TEMP_ROOT_REJECTED'}
+for($parent=[IO.DirectoryInfo]::new($EvidenceDirectory).Parent;$null -ne $parent;$parent=$parent.Parent){
+ if($parent.Exists -and ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'FIXTURE_TEMP_ROOT_REJECTED'}
+}
 New-Item -ItemType Directory -Path $EvidenceDirectory | Out-Null
 if(-not $TargetDirectory){$TargetDirectory=Join-Path $EvidenceDirectory 'target'}
 if(-not [IO.Path]::IsPathRooted($TargetDirectory)){throw 'Absolute target required'}
@@ -11,7 +23,7 @@ $git=(Get-Command git -CommandType Application | Select-Object -First 1).Source
 if(-not $cargo -or -not $git){throw 'Tool missing'}
 # Bind the actual workspace, including staged/unstaged and buildable ignored files.
 function Assert-ReviewedSource([string]$GitExe,[string]$Root) {
- $baseline='81a7f0d009dcb480b9a0238a0e67f41551d747f2'
+ $baseline='2c10f4fce009c3319fb9bd02e3b992d2c7ba18b8'
  & $GitExe -C $Root merge-base --is-ancestor $baseline HEAD
  $code=$LASTEXITCODE
  if($code -ne 0){throw "SOURCE_ANCESTRY_REJECTED:$code"}
@@ -125,8 +137,8 @@ try {
  $tests=Get-Content (Join-Path $EvidenceDirectory 'old-relay/default-names.json') -Raw|ConvertFrom-Json -AsHashtable
  $scheduler=Get-Content (Join-Path $EvidenceDirectory 'old-relay/scheduler-names.json') -Raw|ConvertFrom-Json -AsHashtable
  $explicit=Get-Content (Join-Path $EvidenceDirectory 'old-relay/explicit-names.json') -Raw|ConvertFrom-Json -AsHashtable
- if((SetHash $tests.listed) -cne '4085a84b23d7cb6449d9a56670ffa7dc981080c8428872b5f519380bfbe30ff8'){throw 'API_FROZEN_DEFAULT_LISTED'}
- if((SetHash $tests.passed) -cne '8c9db286e3240f480433ebfde625e086a7534df90f3735159ad612a50a72ec7b'){throw 'API_FROZEN_DEFAULT_PASSED'}
+ if((SetHash $tests.listed) -cne 'c571c22ba16d6add5f32bfe8fe9da63a37ba41030c4546236017591f3c87b614'){throw 'API_FROZEN_DEFAULT_LISTED'}
+ if((SetHash $tests.passed) -cne '872756a3427bb39e56d5c5b7de07dc0c9875873cf8f4a09b9fb2d7baa7f1f13a'){throw 'API_FROZEN_DEFAULT_PASSED'}
  if((SetHash $tests.ignored) -cne 'a39bbead332b9d661508d9a4d3a81dbf78a7473b535e6e470c0d76e3738d9611'){throw 'API_FROZEN_DEFAULT_IGNORED'}
  if((SetHash $scheduler.listed) -cne '9e8721788bad879371af9f5fa7090a60ffdcfe3761c00d6faa2c34d761c3ccd8'){throw 'API_FROZEN_SCHEDULER_LISTED'}
  if((SetHash $scheduler.passed) -cne '0bf635a2bb2dd5328fced62eb64b75d4567fc2cd2f93f40c3416d3ac0a9b04a2'){throw 'API_FROZEN_SCHEDULER_PASSED'}

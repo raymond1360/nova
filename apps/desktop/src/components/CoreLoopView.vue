@@ -34,6 +34,7 @@ function parseJsonStringArray(raw: string | null): string[] {
 }
 
 const showRequirementDraft = ref(false)
+const pmLocked = ref(false)
 const legacyCliControls = ref(false) // API-only: preserved historical controls are never enabled.
 const store = useCoreLoopStore()
 async function openBoundTask(binding: Binding) {
@@ -147,16 +148,19 @@ onMounted(async () => {
 onUnmounted(() => { disposed = true; stopPolling(); unlistenCoreDone?.() })
 
 async function handlePickFolder() {
+  if (pmLocked.value) return
   await store.pickAndOpenProjectFolder(newProjectName.value)
   newProjectName.value = ''
 }
 
 async function handleSelectProject(project: Project) {
+  if (pmLocked.value) return
   await store.selectProject(project)
   await store.loadTasks()
 }
 
 async function handleCreateTask() {
+  if (pmLocked.value) return
   if (!taskTitle.value.trim()) return
   await store.createTask({
     title: taskTitle.value.trim(),
@@ -346,19 +350,13 @@ async function handleViewDocument(documentType: string) {
 
 <template>
   <div class="core-loop-view">
-    <h2>项目与任务 · API开发</h2>
-    <ApiPmPanel v-if="store.currentProject" :key="store.currentProject.id" :project-id="store.currentProject.id" :task="store.currentTask" :refresh-token="pmRefreshToken" @task-created="refreshPmTask" @refresh="syncApiPanels('pm',$event)" />
-    <ApiTaskPanel v-if="store.currentTask" :key="store.currentTask.id" :task="store.currentTask" :refresh-token="taskRefreshToken" @evidence="apiEvidence=$event" @refresh="syncApiPanels('task',$event)" />
-    <p v-if="store.restoring" class="hint">正在恢复上次会话…</p>
+    <h2>项目工作台</h2>
     <p v-if="store.lastError" class="error-banner" role="alert">{{ store.lastError }}</p>
-    <p v-if="refreshMessage" role="status">{{ refreshMessage }}</p>
-    <p v-if="latestSelfCheck?.self_reported_status === 'self_reported_blocked'" class="error-banner" role="alert">
-      最近一次开发 AI 自检报告受阻：{{ latestSelfCheckBlockingIssues.join('；') || '未提供详细原因' }}。尚不能视为开发完成。
-    </p>
-
+    <p v-if="!store.currentProject" class="project-guide" role="status">先选择一个本地项目，再在项目对话里告诉 Nova 您希望完成什么。不会自动扫描项目或调用模型。</p>
+    <details class="project-switch" :open="!store.currentProject"><summary>选择或切换项目 · {{store.currentProject?.name||'尚未选择项目'}}</summary>
     <section class="block">
       <h3>1. 选择或打开本地项目</h3>
-      <div class="row">
+      <fieldset :disabled="pmLocked"><div class="row">
         <input v-model="newProjectName" placeholder="项目名称（可选）" />
         <button @click="handlePickFolder">选择文件夹…</button>
       </div>
@@ -368,12 +366,25 @@ async function handleViewDocument(documentType: string) {
       <button class="link-button" @click="store.loadProjects">刷新项目列表</button>
       <ul class="project-list">
         <li v-for="project in store.projects" :key="project.id">
-          <button :class="{ active: store.currentProject?.id === project.id }" @click="handleSelectProject(project)">
+          <button :disabled="pmLocked" :class="{ active: store.currentProject?.id === project.id }" @click="handleSelectProject(project)">
             {{ project.name }} — {{ project.local_path }}
           </button>
         </li>
       </ul>
+      </fieldset>
     </section>
+    </details>
+    <p v-if="pmLocked" class="hint">本轮项目、模型及批准范围已锁定；请先等待任务停止，不要切换到其他任务。</p>
+    <ApiPmPanel v-if="store.currentProject" :key="store.currentProject.id" :project-id="store.currentProject.id" :project-name="store.currentProject.name" @lock-change="pmLocked=$event" :task="store.currentTask" :refresh-token="pmRefreshToken" @task-created="refreshPmTask" @refresh="syncApiPanels('pm',$event)" />
+    <details class="historical-workspace"><summary>任务列表、历史证据与独立文档（高级）</summary><p class="hint">主要操作在上方项目对话完成。以下保留手动任务与历史记录；通用摘要及独立文档不替代本次API收据。</p>
+    <ApiTaskPanel v-if="store.currentTask" :key="store.currentTask.id" :task="store.currentTask" :refresh-token="taskRefreshToken" @evidence="apiEvidence=$event" @refresh="syncApiPanels('task',$event)" />
+    <p v-if="store.restoring" class="hint">正在恢复上次会话…</p>
+    <p v-if="refreshMessage" role="status">{{ refreshMessage }}</p>
+    <p v-if="latestSelfCheck?.self_reported_status === 'self_reported_blocked'" class="error-banner" role="alert">
+      最近一次开发 AI 自检报告受阻：{{ latestSelfCheckBlockingIssues.join('；') || '未提供详细原因' }}。尚不能视为开发完成。
+    </p>
+
+
 
     <section v-if="legacyCliControls" class="block">
       <h3>CLI 配置与信任确认</h3>
@@ -433,11 +444,11 @@ async function handleViewDocument(documentType: string) {
             <option value="claude_cli">Claude Code</option>
           </select>
         </label>
-        <button @click="handleCreateTask">创建任务</button>
+        <button :disabled="pmLocked" @click="handleCreateTask">创建任务</button>
       </div>
       <ul class="project-list">
         <li v-for="task in store.tasks" :key="task.id">
-          <button :class="{ active: store.currentTask?.id === task.id }" @click="store.selectTask(task)">
+          <button :class="{ active: store.currentTask?.id === task.id }" :disabled="pmLocked" @click="!pmLocked && store.selectTask(task)">
             {{ task.title }} — {{ stateLabels[task.state] ?? task.state }}
           </button>
         </li>
@@ -613,7 +624,7 @@ async function handleViewDocument(documentType: string) {
         v-if="store.currentTask.state === 'awaiting_user_acceptance' && store.completionPrecheck && !store.completionPrecheck.can_submit_acceptance"
         class="bad precheck-banner"
       >
-        ⚠ 当前结果尚不满足提交验收条件：{{ store.completionPrecheck.message }}
+        {{hasApiEvidence?'通用历史验收检查（不代表本次API验收状态）：':'⚠ 当前结果尚不满足提交验收条件：'}}{{ store.completionPrecheck.message }}
       </p>
 
       <!-- WP2A: the developer AI's own structured self-assessment of the
@@ -768,6 +779,7 @@ async function handleViewDocument(documentType: string) {
         <button class="link-button" @click="store.selectedDocument = null">关闭</button>
       </div>
     </section>
+    </details>
   </div>
 </template>
 
@@ -776,7 +788,9 @@ async function handleViewDocument(documentType: string) {
 .requirement-text { white-space: pre-wrap; }
 .core-loop-view {
   padding: 16px;
-  max-width: 720px;
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto;
 }
 .block {
   margin-bottom: 20px;

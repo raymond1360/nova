@@ -543,6 +543,9 @@ describe('API receipt and historical display integration',()=>{
  }
  it.each([true,false])('synchronizes actual user acceptance, task tag and read-only refresh (PM=%s)',async coordinated=>{
   const {root,store}=await acceptedFixture(coordinated)
+  store.completionPrecheck={can_submit_acceptance:false,message:'历史记录缺失'} as any;await settle()
+  expect(root.textContent).toContain('通用历史验收检查（不代表本次API验收状态）')
+  expect(root.textContent).not.toContain('⚠ 当前结果尚不满足提交验收条件')
   expect(root.textContent).toContain('通用历史证据（不代表本次API测试状态）')
   expect(root.textContent).toContain('无通用测试记录（不代表本次API未运行）')
   expect(root.textContent).toContain('未记录通用构建结果')

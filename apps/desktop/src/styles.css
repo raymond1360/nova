@@ -275,3 +275,15 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
+
+/* Task workspace only: leave the other functional pages' layouts unchanged. */
+.shell.task-shell { grid-template-columns: 200px minmax(0, 1fr); }
+.task-shell > .sidebar { padding: 16px 12px; }
+.task-shell > .page { padding: 16px 20px; }
+@media (max-width: 860px) {
+  .shell.task-shell { grid-template-columns: 1fr; }
+  .task-shell > .sidebar { gap: 12px; }
+  .task-shell .nav { display: flex; flex-wrap: wrap; gap: 6px; }
+  .task-shell .conversation-list { display: none; }
+  .task-shell > .page { padding: 10px; }
+}

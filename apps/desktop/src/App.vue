@@ -201,13 +201,13 @@ const environmentDiagnostics = computed(() => {
 
 <template>
   <ReadonlyWorkspace v-if="readonlyPreview" @close="readonlyPreview = false" />
-  <main v-else class="shell">
+  <main v-else class="shell" :class="{'task-shell':store.activeTab==='coreloop'}">
     <aside class="sidebar">
       <div class="brand">
         <span class="brand-mark">N</span>
         <div>
           <h1>Nova</h1>
-          <p>SDKMAX 技术 MVP</p>
+          <p>项目开发助手</p>
         </div>
       </div>
       <nav class="nav">

@@ -83,3 +83,16 @@ function Read-Sh1FailureDetail([string]$Path) {
   ConvertTo-Sh1FailureDetail $v.failure_detail
  } catch {ConvertTo-Sh1FailureDetail $null}
 }
+# Fixed-size whitelist: command telemetry is diagnostic, never a success predicate.
+function ConvertTo-Sh1CommandTelemetry($Value) {
+ $out=@{schema='nova.sh1.command-telemetry/1';state='UNKNOWN';started_ms='UNKNOWN';ended_ms='UNKNOWN';elapsed_ms='UNKNOWN';remaining_start_ms='UNKNOWN';remaining_end_ms='UNKNOWN';stdout_bytes='UNKNOWN';stderr_bytes='UNKNOWN';stdout_eof='UNKNOWN';stderr_eof='UNKNOWN';process_started='UNKNOWN';exited_before_reclaim='UNKNOWN';exited_after_reclaim='UNKNOWN';progress=@{state='UNKNOWN';event='UNKNOWN';test='UNKNOWN'}}
+ if($Value -isnot [Collections.IDictionary] -or $Value.schema -cne $out.schema){return $out}
+ $out.state='PRESENT'
+ foreach($k in @('started_ms','ended_ms','elapsed_ms','remaining_start_ms','remaining_end_ms','stdout_bytes','stderr_bytes')) {
+  if(($Value[$k] -is [int] -or $Value[$k] -is [long]) -and $Value[$k] -ge 0 -and $Value[$k] -le 86400000){$out[$k]=$Value[$k]}
+ }
+ foreach($k in @('stdout_eof','stderr_eof','process_started','exited_before_reclaim','exited_after_reclaim')){if($Value[$k] -is [bool]){$out[$k]=$Value[$k]}}
+ # Unframed libtest stdout also contains arbitrary test output. Do not infer an
+ # authoritative last-test event from text that could have been printed by a test.
+ return $out
+}

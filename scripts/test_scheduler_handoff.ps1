@@ -29,7 +29,11 @@ $clock=[Diagnostics.Stopwatch]::StartNew();$deadline=2700000
 $rows=[Collections.Generic.List[object]]::new();$verdict='FAIL';$stage='BUILD'
 $gitElapsedMs=0L
 function Invoke-Fixed([string]$Name,[string]$Exe,[string[]]$Vector,[string]$Cwd=$crate,[switch]$FixtureGit) {
- if($clock.ElapsedMilliseconds -ge $deadline){throw 'TOTAL_DEADLINE'}
+ if($clock.ElapsedMilliseconds -ge $deadline){
+  $t=[long]$clock.ElapsedMilliseconds
+  $rows.Add([ordered]@{name=$Name;state='START_FAILED';exit_code=$null;started_utc=[DateTime]::UtcNow.ToString('o');ended_utc=[DateTime]::UtcNow.ToString('o');diagnostic=(ConvertTo-Sh1CommandTelemetry @{schema='nova.sh1.command-telemetry/1';started_ms=$t;ended_ms=$t;elapsed_ms=0L;remaining_start_ms=0L;remaining_end_ms=0L;stdout_bytes=0L;stderr_bytes=0L;process_started=$false})})
+  throw 'TOTAL_DEADLINE'
+ }
  $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$Exe;$info.WorkingDirectory=$Cwd
  $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
  $info.Environment['CARGO_TARGET_DIR']=$TargetDirectory;$info.Environment['CARGO_NET_OFFLINE']='true'
@@ -56,11 +60,12 @@ function Invoke-Fixed([string]$Name,[string]$Exe,[string[]]$Vector,[string]$Cwd=
  $beforeTemps=@(Get-ChildItem -LiteralPath $commandTemp -Directory -Filter 'nova-sh1-*' | ForEach-Object Name)
  $local=[Diagnostics.Stopwatch]::StartNew()
  $row=[ordered]@{name=$Name;state='START_FAILED';exit_code=$null;started_utc=[DateTime]::UtcNow.ToString('o');ended_utc=$null}
+ $telemetryStart=[long]$clock.ElapsedMilliseconds;$processStarted=$false;$exitedBefore='UNKNOWN';$exitedAfter='UNKNOWN'
  $rows.Add($row);$p=[Diagnostics.Process]::new();$p.StartInfo=$info
  $writers=@();$buffers=@();$tasks=@();$done=@($false,$false);$sizes=@(0L,0L)
  try {
   foreach($suffix in @('stdout','stderr')){$writers+= [IO.File]::Open((Join-Path $EvidenceDirectory "$Name.$suffix.log"),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read);$buffers+= ,([char[]]::new(4096))}
-  if(-not $p.Start()){throw 'START_FAILED'};$row.state='PARTIAL'
+  if(-not $p.Start()){throw 'START_FAILED'};$processStarted=$true;$row.state='PARTIAL'
   $readers=@($p.StandardOutput,$p.StandardError)
   for($i=0;$i -lt 2;$i++){$tasks+= $readers[$i].ReadAsync($buffers[$i],0,4096)}
   while(-not ($done[0] -and $done[1] -and $p.HasExited)){
@@ -77,9 +82,16 @@ function Invoke-Fixed([string]$Name,[string]$Exe,[string[]]$Vector,[string]$Cwd=
   $row.state='COMPLETE';$row.exit_code=$p.ExitCode
   if($Exe -ceq $bin -and @(Get-ChildItem -LiteralPath $commandTemp -Directory -Filter 'nova-sh1-*' | Where-Object {$_.Name -cnotin $beforeTemps}).Count -ne 0){throw 'BIN_TEMP_NOT_CLEANED'}
  } finally {
+  if($processStarted){try {$exitedBefore=$p.HasExited} catch {}}
+  try {
   if($row.state -eq 'PARTIAL' -and -not $p.HasExited){$p.Kill($true);[void]$p.WaitForExit(5000);if($p.HasExited){$row.exit_code=$p.ExitCode}}
+  } finally {
+  if($processStarted){try {$exitedAfter=$p.HasExited} catch {}}
+  $telemetryEnd=[long]$clock.ElapsedMilliseconds
+  try {$row.diagnostic=ConvertTo-Sh1CommandTelemetry @{schema='nova.sh1.command-telemetry/1';started_ms=$telemetryStart;ended_ms=$telemetryEnd;elapsed_ms=($telemetryEnd-$telemetryStart);remaining_start_ms=[Math]::Max(0,$deadline-$telemetryStart);remaining_end_ms=[Math]::Max(0,$deadline-$telemetryEnd);stdout_bytes=$sizes[0];stderr_bytes=$sizes[1];stdout_eof=$done[0];stderr_eof=$done[1];process_started=$processStarted;exited_before_reclaim=$exitedBefore;exited_after_reclaim=$exitedAfter}} catch {$row.diagnostic=ConvertTo-Sh1CommandTelemetry $null}
   if($FixtureGit){$script:gitElapsedMs+=$local.ElapsedMilliseconds}
   foreach($w in $writers){$w.Flush($true);$w.Dispose()};$row.ended_utc=[DateTime]::UtcNow.ToString('o');$p.Dispose()
+  }
  }
  return $row.exit_code
 }

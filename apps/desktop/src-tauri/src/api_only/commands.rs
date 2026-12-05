@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 #[tauri::command]
 pub fn api_only_catalog() -> Value {
     serde_json::json!([
-     {"provider":"sdkmax","base_url":"https://api.sdkmax.com/v1","protocol":"openai_chat","adapter_ready":false},
+     {"provider":"sdkmax","base_url":"https://api.sdkmax.com/v1","protocol":"openai_chat","adapter_ready":config::Provider::Sdkmax.adapter_ready()},
      {"provider":"openai","base_url":"https://api.openai.com/v1","protocol":"openai_responses","adapter_ready":false},
      {"provider":"claude","base_url":"https://api.anthropic.com/v1","protocol":"anthropic_messages","adapter_ready":false},
      {"provider":"kimi","base_url":"https://api.moonshot.ai/v1","protocol":"openai_chat","adapter_ready":false},

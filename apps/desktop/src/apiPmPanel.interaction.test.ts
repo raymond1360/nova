@@ -238,3 +238,24 @@ it('keeps a user-rejected delivery distinct from awaiting acceptance',async()=>{
  const root=await mount();expect(all(root,n=>n.props.class==='status-pill')[0].textContent).toBe('需修改');expect(root.textContent).toContain('您已提出修改，当前尚未完成。');expect(all(root,n=>n.kind==='button'&&n.textContent==='用户验收通过')).toHaveLength(0)
  expect(ipc.mock.calls.every(c=>['api_only_configs','api_only_catalog','api_pm_status'].includes(c[0]))).toBe(true)
 })
+
+
+describe('explicit SDKMAX task configuration',()=>{
+ it('offers SDKMAX for each role without selecting, planning, connecting or falling back on refresh',async()=>{
+  const sdk={...config,id:'sdk',provider:'sdkmax',base_url:'https://api.sdkmax.com/v1',model:'explicit-sdk-model'}
+  const other={...sdk,id:'other',provider:'openai_compatible'}
+  ipc.mockImplementation(async(command)=>{switch(command){case 'api_only_configs':return [{config:sdk,adapter_ready:true,has_key:true},{config:other,adapter_ready:false,has_key:true}] as any;case 'api_only_catalog':return [{provider:'sdkmax',base_url:sdk.base_url,adapter_ready:true},{provider:'openai_compatible',adapter_ready:false}] as any;case 'api_pm_status':return null as any;default:throw Error('Unexpected SDKMAX IPC '+command)}})
+  let root=await mount()
+  for(const label of ['产品经理模型','开发及独立审核模型']){
+   const select=all(root,n=>n.kind==='select'&&n.parent?.kind==='label'&&n.parent.textContent.startsWith(label))[0]
+   expect(select.value).toBe('')
+   expect(select.options.find(o=>o.props.value==='sdk')?.props.disabled).toBe(false)
+   expect(select.options.find(o=>o.props.value==='other')?.props.disabled).toBe(true)
+   select.options.forEach(o=>o.selected=o.props.value==='sdk');select.value='sdk';select.dispatchEvent(new Event('change'));await settle()
+  }
+  expect(root.textContent).toContain('sdkmax / explicit-sdk-model')
+  mounted?.unmount();root=await mount()
+  expect(all(root,n=>n.kind==='select'&&n.parent?.kind==='label'&&n.parent.textContent.startsWith('产品经理模型'))[0].value).toBe('')
+  expect(ipc.mock.calls.every(c=>['api_only_configs','api_only_catalog','api_pm_status'].includes(c[0]))).toBe(true)
+ })
+})

@@ -82,3 +82,7 @@ Used only for display. Passing this endpoint does not prove chat calls are avail
 旧schema13收据原样保留；缺少新测试环境/argv的旧待执行计划保守拒绝，不能把新权限继承给旧批准。真实API、OS凭据及原生界面仍须另获具体授权验收。本包不实施PM自动派单或真实模型调用。
 
 同范围用户反馈也可消费首次计划中的一次整改授权：user_decision(false)仅登记用户决定；前端随后明确调用原execute，后端重新核定原grant、期限、当前Task/根/文件、配置与测试后生成并消费继承批准。范围或preimage漂移不继承，必须新Plan/新批准。未发送的PREPARED/APPROVED计划可通过原cancel_core_loop取消释放串行槽，收据及Task scope保留；该取消计划不能重新执行，继续工作需新Task。Task发布失败保守UNKNOWN，不把技术收据冒充已可验收。
+
+## API-PM task adapter boundary (2026-12-05)
+
+SDKMAX task configuration uses exactly https://api.sdkmax.com/v1 and POST /chat/completions. Rust adds Bearer authentication from the selected API-only credential slot; no legacy chat-key migration. Non-streaming body fields: model, stream=false, max_tokens=4096, messages (system/user). No thinking, response_format, tools or undocumented extensions. DeepSeek retains its existing wire contract. Only SDKMAX/DeepSeek task adapters are implemented; other provider configurations remain non-executable. Exact model echo, one assistant choice, stop, String JSON content, strict task schemas and bindings remain required. Explicit GET /models only establishes reachability, never task capability. SDKMAX real-service behavior is NOT VERIFIED; offline fake transport evidence is not live API acceptance.

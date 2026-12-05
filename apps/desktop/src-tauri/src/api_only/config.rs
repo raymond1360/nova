@@ -11,6 +11,11 @@ pub enum Provider {
     Gemini,
     OpenaiCompatible,
 }
+impl Provider {
+    pub fn adapter_ready(&self) -> bool {
+        matches!(self, Self::Deepseek | Self::Sdkmax)
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Protocol {
@@ -83,7 +88,7 @@ impl Config {
     }
     pub fn require_adapter(&self) -> Result<()> {
         self.validate()?;
-        if self.provider != Provider::Deepseek {
+        if !self.provider.adapter_ready() {
             return Err("API_ADAPTER_NOT_IMPLEMENTED");
         };
         Ok(())
@@ -118,7 +123,7 @@ pub fn list_configs(db: &Database) -> Result<Vec<ConfigView>> {
     rows.map(|r| {
         let (raw, revision, has_key) = sql(r)?;
         let config: Config = decode(raw.as_bytes(), 8192)?;
-        let adapter_ready = config.provider == Provider::Deepseek;
+        let adapter_ready = config.provider.adapter_ready();
         Ok(ConfigView {
             config,
             revision,
@@ -145,7 +150,7 @@ pub(crate) fn load_config(db: &Database, id: &str) -> Result<StoredConfig> {
     if config.id != id {
         return Err("API_CONFIG_ID_MISMATCH");
     };
-    let adapter_ready = config.provider == Provider::Deepseek;
+    let adapter_ready = config.provider.adapter_ready();
     Ok(StoredConfig {
         view: ConfigView {
             config,

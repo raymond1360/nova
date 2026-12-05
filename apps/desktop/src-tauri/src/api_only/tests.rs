@@ -540,11 +540,6 @@ fn providers_have_distinct_protocols_and_unimplemented_do_not_send() {
     let mut api = FakeApi::default();
     for (provider, base, protocol) in [
         (
-            Provider::Sdkmax,
-            "https://api.sdkmax.com/v1",
-            Protocol::OpenaiChat,
-        ),
-        (
             Provider::Openai,
             "https://api.openai.com/v1",
             Protocol::OpenaiResponses,
@@ -598,7 +593,7 @@ fn providers_have_distinct_protocols_and_unimplemented_do_not_send() {
         );
     }
     assert!(api.calls.is_empty());
-    assert_eq!(config::list_configs(&f.db).unwrap().len(), 7);
+    assert_eq!(config::list_configs(&f.db).unwrap().len(), 6);
 }
 #[test]
 fn config_validation_connection_approval_and_delete() {
@@ -2134,6 +2129,7 @@ mod pm_cases {
     use super::*;
     include!("chat_events_cases.rs");
     include!("develop_contract_cases.rs");
+    include!("sdkmax_cases.rs");
     use crate::api_only::pm;
     struct PmApi {
         calls: Vec<Value>,

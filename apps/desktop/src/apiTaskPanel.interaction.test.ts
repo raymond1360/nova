@@ -62,3 +62,17 @@ describe('fixed chat-event recipe selection',()=>{
   expect(ipc.mock.calls.every(c=>['api_only_catalog', 'api_only_configs', 'api_only_cleanup_status', 'api_only_task_report'].includes(c[0]))).toBe(true)
  })
 })
+
+
+describe('explicit SDKMAX task configuration',()=>{
+ it('enables only the selected implemented configuration and refresh sends no task or connection request',async()=>{
+  const sdk={...config,id:'sdk',provider:'sdkmax',base_url:'https://api.sdkmax.com/v1',model:'explicit-sdk-model'}
+  const other={...sdk,id:'other',provider:'openai_compatible'}
+  ipc.mockImplementation(async(command)=>{switch(command){case 'api_only_catalog':return [{provider:'sdkmax',base_url:sdk.base_url,adapter_ready:true},{provider:'openai_compatible',adapter_ready:false}] as any;case 'api_only_configs':return [{config:sdk,adapter_ready:true,has_key:true},{config:other,adapter_ready:false,has_key:true}] as any;case 'api_only_cleanup_status':return {pending:0} as any;case 'api_only_task_report':return {task:{id:'task',project_id:'project',state:'confirmed'},plans:[],runs:[],repair_count:0} as any;default:throw Error('Unexpected SDKMAX IPC '+command)}})
+  const root=await mount();expect(button(root,'预览执行范围').props.disabled).toBe(true)
+  const select=all(root,n=>n.kind==='select'&&n.parent?.kind==='label'&&n.parent.textContent.startsWith('已保存配置'))[0]
+  for(const [id,disabled] of [['sdk',false],['other',true]] as const){select.options.forEach(o=>o.selected=o.props.value===id);select.value=id;select.dispatchEvent(new Event('change'));await settle();expect(button(root,'预览执行范围').props.disabled).toBe(disabled)}
+  mounted?.unmount();await mount()
+  expect(ipc.mock.calls.every(c=>['api_only_catalog','api_only_configs','api_only_cleanup_status','api_only_task_report'].includes(c[0]))).toBe(true)
+ })
+})

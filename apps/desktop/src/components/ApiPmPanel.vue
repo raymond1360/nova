@@ -149,7 +149,7 @@ onUnmounted(()=>{alive=false})
     <span class="status-pill">{{statusBadge}}</span>
   <details :open="settingsOpen||!hasReadyConfig" class="setup-card" @toggle="settingsOpen=($event.target as HTMLDetailsElement).open">
     <summary>模型服务设置（Key仅保存到本机凭据管理器）</summary>
-    <p v-if="!hasReadyConfig">先配置可执行的模型服务，再告诉 Nova 需求。目前仅 DeepSeek 支持任务，SDKMAX等供应商尚未适配。</p>
+    <p v-if="!hasReadyConfig">先配置可执行的模型服务，再告诉 Nova 需求。目前支持 DeepSeek、SDKMAX 任务适配；SDKMAX真实任务能力尚待验证，其他供应商尚未适配。</p>
     <fieldset :disabled="!editable"><legend>服务与角色配置</legend>
       <label>选择已有配置<select v-model="configId" @change="selectConfig"><option value="">新配置</option><option v-for="c in configs" :key="c.config.id" :value="c.config.id">{{c.config.provider}} / {{c.config.model}}</option></select></label>
       <label>服务商<select v-model="provider" @change="base=catalog.find(c=>c.provider===provider)?.base_url??''"><option v-for="c in catalog" :key="c.provider" :value="c.provider">{{c.provider}}{{c.adapter_ready?'':'（尚未适配，不可执行）'}}</option></select></label>

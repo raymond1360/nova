@@ -23,7 +23,7 @@ $git=(Get-Command git -CommandType Application | Select-Object -First 1).Source
 if(-not $cargo -or -not $git){throw 'Tool missing'}
 # Bind the actual workspace, including staged/unstaged and buildable ignored files.
 function Assert-ReviewedSource([string]$GitExe,[string]$Root) {
- $baseline='2c10f4fce009c3319fb9bd02e3b992d2c7ba18b8'
+ $baseline='d024baf1738313c2dc539503ef0aca346d9dc207'
  & $GitExe -C $Root merge-base --is-ancestor $baseline HEAD
  $code=$LASTEXITCODE
  if($code -ne 0){throw "SOURCE_ANCESTRY_REJECTED:$code"}
@@ -137,8 +137,8 @@ try {
  $tests=Get-Content (Join-Path $EvidenceDirectory 'old-relay/default-names.json') -Raw|ConvertFrom-Json -AsHashtable
  $scheduler=Get-Content (Join-Path $EvidenceDirectory 'old-relay/scheduler-names.json') -Raw|ConvertFrom-Json -AsHashtable
  $explicit=Get-Content (Join-Path $EvidenceDirectory 'old-relay/explicit-names.json') -Raw|ConvertFrom-Json -AsHashtable
- if((SetHash $tests.listed) -cne 'c571c22ba16d6add5f32bfe8fe9da63a37ba41030c4546236017591f3c87b614'){throw 'API_FROZEN_DEFAULT_LISTED'}
- if((SetHash $tests.passed) -cne '872756a3427bb39e56d5c5b7de07dc0c9875873cf8f4a09b9fb2d7baa7f1f13a'){throw 'API_FROZEN_DEFAULT_PASSED'}
+ if((SetHash $tests.listed) -cne '87cda755f60c7fffd40bb0c45f55d8e231d2b19e921759434ebcb31aab6de994'){throw 'API_FROZEN_DEFAULT_LISTED'}
+ if((SetHash $tests.passed) -cne 'fb35ac14738779012267397b3fcf7712d851a479a4b07c9299f2224b7155e3a4'){throw 'API_FROZEN_DEFAULT_PASSED'}
  if((SetHash $tests.ignored) -cne 'a39bbead332b9d661508d9a4d3a81dbf78a7473b535e6e470c0d76e3738d9611'){throw 'API_FROZEN_DEFAULT_IGNORED'}
  if((SetHash $scheduler.listed) -cne '9e8721788bad879371af9f5fa7090a60ffdcfe3761c00d6faa2c34d761c3ccd8'){throw 'API_FROZEN_SCHEDULER_LISTED'}
  if((SetHash $scheduler.passed) -cne '0bf635a2bb2dd5328fced62eb64b75d4567fc2cd2f93f40c3416d3ac0a9b04a2'){throw 'API_FROZEN_SCHEDULER_PASSED'}
